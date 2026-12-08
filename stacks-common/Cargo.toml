@@ -46,6 +46,12 @@ p256 = { version = "0.14", default-features = false, features = ["alloc", "ecdsa
 k256 = { version = "0.14", default-features = false, features = ["alloc", "ecdsa"] }
 ecdsa = { version = "0.17", default-features = false, features = ["algorithm"] }
 
+# Post-quantum signatures (FIPS 204 ML-DSA-65). Pinned to an exact version:
+# this is consensus-critical, so the crate version, parameter set, and byte
+# encodings are all fixed and ratified in the SIP, not floated.
+ml-dsa = { version = "0.1", default-features = false, features = ["alloc"] }
+slh-dsa = "0.2"
+
 # Optional dependencies
 getrandom = { version = "0.2", default-features = false, optional = true }
 rand = { workspace = true, optional = true }

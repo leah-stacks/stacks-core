@@ -842,6 +842,8 @@ impl TypedNativeFunction {
             | AllowanceWithPox
             | AllowanceAll
             | Secp256r1Verify
+            | MlDsa65Verify
+            | SlhDsaSha2128sVerify
             | VerifyMerkleProof
             | GetBitcoinTxOutput
             | Ed25519Verify

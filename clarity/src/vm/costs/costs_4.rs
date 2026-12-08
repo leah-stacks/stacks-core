@@ -475,6 +475,18 @@ impl CostValues for Costs4 {
         Ok(ExecutionCost::runtime(51750))
     }
 
+    fn cost_mldsa65verify(_n: u64) -> Result<ExecutionCost, VmExecutionError> {
+        // TODO(SIP): ML-DSA-65 activates at Clarity 6; its real runtime cost comes from a
+        // criterion benchmark of the native verify, calibrated against secp256r1-verify
+        // (runtime 51750) and rounded up, in the Clarity-6 cost table. NotImplemented here.
+        Err(RuntimeError::NotImplemented.into())
+    }
+
+    fn cost_slhdsasha2128sverify(_n: u64) -> Result<ExecutionCost, VmExecutionError> {
+        // TODO(SIP Q7): SLH-DSA-SHA2-128s runtime cost; benchmark pending. NotImplemented here.
+        Err(RuntimeError::NotImplemented.into())
+    }
+
     fn cost_verify_merkle_proof(_n: u64) -> Result<ExecutionCost, VmExecutionError> {
         Err(RuntimeError::NotImplemented.into())
     }

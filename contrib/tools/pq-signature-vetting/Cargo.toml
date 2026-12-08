@@ -1,0 +1,23 @@
+[package]
+name = "pq-signature-vetting"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+# libcrux (the crate the scaffold currently pins)
+libcrux-ml-dsa = { version = "=0.0.12", default-features = false, features = ["mldsa44", "mldsa65", "mldsa87", "std"] }
+# RustCrypto (leaning reference)
+ml-dsa = "0.1.1"
+# IntegrityChain (independent second implementation)
+fips204 = "0.5"
+# SLH-DSA: RustCrypto (leaning reference) + IntegrityChain (independent second)
+slh-dsa = "0.2"
+fips205 = "0.5"
+# vector parsing
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+hex = "0.4"
+# third independent SLH-DSA oracle (pure-Rust port of slhdsa-c / liboqs) + its Signing trait
+oqs-native-slh-dsa = "0.16"
+oqs-native-domain = "0.16"

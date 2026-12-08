@@ -1928,3 +1928,55 @@ proptest! {
         prop_assert_eq!(Value::Bool(true), result);
     }
 }
+
+/// End-to-end: run the official NIST ACVP FIPS 204 / FIPS 205 sigVer vectors
+/// through the Clarity `ml-dsa-65-verify` and `slh-dsa-sha2-128s-verify` builtins
+/// and assert each returns the NIST-expected accept/reject. The vectors are a
+/// curated subset (valid and invalid, external/pure interface, with real context
+/// strings) of the ACVP corpora; the full conformance + differential + fuzz
+/// harness runs in CI (see the PR description). Executed with a free cost tracker,
+/// so this exercises the verify path independently of the (still-TBD) cost
+/// constants.
+#[test]
+fn pq_verify_nist_acvp_vectors() {
+    let raw = include_str!("pq_test_vectors.json");
+    let vectors: serde_json::Value =
+        serde_json::from_str(raw).expect("failed to parse pq_test_vectors.json");
+
+    for v in vectors.as_array().expect("expected a JSON array of vectors") {
+        let alg = v["alg"].as_str().unwrap();
+        let func = match alg {
+            "ml-dsa-65" => "ml-dsa-65-verify",
+            "slh-dsa-sha2-128s" => "slh-dsa-sha2-128s-verify",
+            other => panic!("unknown algorithm in fixture: {other}"),
+        };
+        let expected = v["testPassed"].as_bool().unwrap();
+
+        let program = format!(
+            "({} 0x{} 0x{} 0x{} 0x{})",
+            func,
+            v["message"].as_str().unwrap(),
+            v["signature"].as_str().unwrap(),
+            v["publicKey"].as_str().unwrap(),
+            v["context"].as_str().unwrap(),
+        );
+
+        let result = execute_with_parameters(
+            program.as_str(),
+            ClarityVersion::latest(),
+            StacksEpochId::latest(),
+            false,
+        )
+        .expect("execution should succeed")
+        .expect("should return a value");
+
+        assert_eq!(
+            Value::Bool(expected),
+            result,
+            "{} tc{} should return {}",
+            alg,
+            v["tcId"],
+            expected
+        );
+    }
+}
