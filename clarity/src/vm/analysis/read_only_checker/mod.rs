@@ -298,6 +298,10 @@ impl<'a, 'b> ReadOnlyChecker<'a, 'b> {
             | Secp256k1Recover
             | Secp256k1Verify
             | Secp256r1Verify
+            | MlDsa65Verify
+            | SlhDsaSha2128sVerify
+            | Shake128
+            | Shake256
             | Ed25519Verify
             | Secp256k1Decompress
             | ConsSome

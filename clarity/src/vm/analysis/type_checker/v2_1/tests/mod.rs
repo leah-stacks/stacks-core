@@ -1709,6 +1709,74 @@ fn test_native_as_max_len() {
 }
 
 #[test]
+fn test_shake() {
+    let good = [
+        ("(shake128 0x u1)", "(buff 1)"),
+        ("(shake128 0x616263 u32)", "(buff 32)"),
+        ("(shake256 0x616263 u64)", "(buff 64)"),
+        ("(shake256 (sha256 0x00) u4096)", "(buff 4096)"),
+    ];
+    for (good_test, expected) in good.iter() {
+        assert_eq!(
+            *expected,
+            &format!("{}", type_check_helper(good_test).unwrap())
+        );
+    }
+
+    let bad = [
+        // output-length must be in 1..=4096
+        ("(shake128 0x00 u0)", StaticCheckErrorKind::ValueOutOfBounds),
+        (
+            "(shake256 0x00 u4097)",
+            StaticCheckErrorKind::ValueOutOfBounds,
+        ),
+        // output-length must be a uint literal
+        (
+            "(shake128 0x00 32)",
+            StaticCheckErrorKind::TypeError(
+                Box::new(TypeSignature::UIntType),
+                Box::new(TypeSignature::IntType),
+            ),
+        ),
+        (
+            "(shake256 0x00 (+ u1 u1))",
+            StaticCheckErrorKind::TypeError(
+                Box::new(TypeSignature::UIntType),
+                Box::new(TypeSignature::UIntType),
+            ),
+        ),
+        // data must be a buffer
+        (
+            "(shake128 u1 u32)",
+            StaticCheckErrorKind::TypeError(
+                Box::new(TypeSignature::BUFFER_MAX),
+                Box::new(TypeSignature::UIntType),
+            ),
+        ),
+        (
+            "(shake128 0x00)",
+            StaticCheckErrorKind::IncorrectArgumentCount(2, 1),
+        ),
+    ];
+    for (bad_test, expected) in bad.iter() {
+        assert_eq!(
+            *expected,
+            *type_check_helper(bad_test).unwrap_err().err,
+            "{bad_test}"
+        );
+    }
+
+    // Not available before Clarity 6.
+    for f in ["(shake128 0x00 u32)", "(shake256 0x00 u32)"] {
+        assert!(
+            type_check_helper_version(f, ClarityVersion::Clarity5, StacksEpochId::latest())
+                .is_err(),
+            "{f} should not type-check in Clarity 5"
+        );
+    }
+}
+
+#[test]
 fn test_buff_as_max_len() {
     let tests = [
         "(as-max-len? \"12345\" u5)",

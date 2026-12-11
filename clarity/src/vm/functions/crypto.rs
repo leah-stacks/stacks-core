@@ -18,13 +18,21 @@ use clarity_types::types::MAX_VALUE_SIZE;
 use stacks_common::address::{
     AddressHashMode, C32_ADDRESS_VERSION_MAINNET_SINGLESIG, C32_ADDRESS_VERSION_TESTNET_SINGLESIG,
 };
+use stacks_common::bounded_format;
 use stacks_common::types::chainstate::StacksAddress;
 use stacks_common::util::ed25519::ed25519_verify;
 use stacks_common::util::hash;
+use stacks_common::util::mldsa::{
+    MLDSA65_PUBLIC_KEY_LEN, MLDSA65_SIGNATURE_LEN, mldsa65_verify_bool,
+};
 use stacks_common::util::secp256k1::{
     Secp256k1PublicKey, secp256k1_decompress, secp256k1_recover_rsv, secp256k1_verify,
 };
 use stacks_common::util::secp256r1::{secp256r1_verify, secp256r1_verify_digest};
+use stacks_common::util::shake::{SHAKE_MAX_OUTPUT_LEN, shake128, shake256};
+use stacks_common::util::slhdsa::{
+    SLHDSA_SHA2_128S_PUBLIC_KEY_LEN, SLHDSA_SHA2_128S_SIGNATURE_LEN, slhdsa_sha2_128s_verify_bool,
+};
 
 use crate::vm::contexts::{ExecutionState, InvocationContext};
 use crate::vm::costs::cost_functions::ClarityCostFunction;
@@ -34,7 +42,8 @@ use crate::vm::errors::{
 };
 use crate::vm::functions::{buff_to_array, buff_to_vec};
 use crate::vm::representations::SymbolicExpression;
-use crate::vm::types::{BuffData, SequenceData, TypeSignature, Value};
+use crate::vm::types::signatures::SequenceSubtype;
+use crate::vm::types::{BuffData, BufferLength, SequenceData, TypeSignature, Value};
 use crate::vm::{ClarityVersion, LocalContext, eval};
 
 macro_rules! native_hash_func {
@@ -335,6 +344,312 @@ pub fn special_secp256r1_verify(
     };
 
     Ok(Value::Bool(verify_result.is_ok()))
+}
+
+/// Construct a `(buff N)` type signature for a compile-time-constant, in-range
+/// length. Used for the PQ message/signature/key/context lengths, which have no
+/// predefined `TypeSignature` constant the way `BUFFER_32`/`BUFFER_64` do.
+fn pq_buff_type(n: usize) -> TypeSignature {
+    TypeSignature::SequenceType(SequenceSubtype::BufferType(
+        BufferLength::try_from(n as u32).expect("FATAL: PQ buffer length constant out of range"),
+    ))
+}
+
+/// FIPS 204 / FIPS 205 external-interface message limit for the Clarity PQ verify
+/// builtins (the same limit as `ed25519-verify`).
+const PQ_MESSAGE_MAX_LEN: usize = 1_048_576;
+/// FIPS 204 / FIPS 205 maximum context-string length.
+const PQ_CONTEXT_MAX_LEN: usize = 255;
+
+pub fn special_mldsa65_verify(
+    args: &[SymbolicExpression],
+    exec_state: &mut ExecutionState,
+    invoke_ctx: &InvocationContext,
+    context: &LocalContext,
+) -> Result<Value, VmExecutionError> {
+    // (ml-dsa-65-verify message signature public-key context)
+    // message: (buff 1048576), signature: (buff 3309), public-key: (buff 1952),
+    // context: (buff 255)
+    check_argument_count(4, args)?;
+
+    let arg0 = args
+        .first()
+        .ok_or(RuntimeCheckErrorKind::IncorrectArgumentCount(0, 4))?;
+    let message_value = eval(arg0, exec_state, invoke_ctx, context)?;
+    let message = match message_value.as_ref() {
+        Value::Sequence(SequenceData::Buffer(BuffData { data }))
+            if data.len() <= PQ_MESSAGE_MAX_LEN =>
+        {
+            data
+        }
+        _ => {
+            return Err(RuntimeCheckErrorKind::TypeValueError(
+                Box::new(pq_buff_type(PQ_MESSAGE_MAX_LEN)),
+                message_value.as_ref().to_error_string(),
+            )
+            .into());
+        }
+    };
+
+    // Runtime cost is linear in the message length (see the cost functions).
+    runtime_cost(
+        ClarityCostFunction::MlDsa65verify,
+        exec_state,
+        message.len(),
+    )?;
+
+    // Signature: wrong length returns `false` (FIPS 204 and the SIP), not an error.
+    let arg1 = args
+        .get(1)
+        .ok_or(RuntimeCheckErrorKind::IncorrectArgumentCount(1, 4))?;
+    let signature_value = eval(arg1, exec_state, invoke_ctx, context)?;
+    let signature = match signature_value.as_ref() {
+        Value::Sequence(SequenceData::Buffer(BuffData { data }))
+            if data.len() <= MLDSA65_SIGNATURE_LEN =>
+        {
+            if data.len() != MLDSA65_SIGNATURE_LEN {
+                return Ok(Value::Bool(false));
+            }
+            data
+        }
+        _ => {
+            return Err(RuntimeCheckErrorKind::TypeValueError(
+                Box::new(pq_buff_type(MLDSA65_SIGNATURE_LEN)),
+                signature_value.as_ref().to_error_string(),
+            )
+            .into());
+        }
+    };
+
+    // Public key: wrong length returns `false`, not an error.
+    let arg2 = args
+        .get(2)
+        .ok_or(RuntimeCheckErrorKind::IncorrectArgumentCount(2, 4))?;
+    let pubkey_value = eval(arg2, exec_state, invoke_ctx, context)?;
+    let pubkey = match pubkey_value.as_ref() {
+        Value::Sequence(SequenceData::Buffer(BuffData { data }))
+            if data.len() <= MLDSA65_PUBLIC_KEY_LEN =>
+        {
+            if data.len() != MLDSA65_PUBLIC_KEY_LEN {
+                return Ok(Value::Bool(false));
+            }
+            data
+        }
+        _ => {
+            return Err(RuntimeCheckErrorKind::TypeValueError(
+                Box::new(pq_buff_type(MLDSA65_PUBLIC_KEY_LEN)),
+                pubkey_value.as_ref().to_error_string(),
+            )
+            .into());
+        }
+    };
+
+    let arg3 = args
+        .get(3)
+        .ok_or(RuntimeCheckErrorKind::IncorrectArgumentCount(3, 4))?;
+    let ctx_value = eval(arg3, exec_state, invoke_ctx, context)?;
+    let ctx = match ctx_value.as_ref() {
+        Value::Sequence(SequenceData::Buffer(BuffData { data }))
+            if data.len() <= PQ_CONTEXT_MAX_LEN =>
+        {
+            data
+        }
+        _ => {
+            return Err(RuntimeCheckErrorKind::TypeValueError(
+                Box::new(pq_buff_type(PQ_CONTEXT_MAX_LEN)),
+                ctx_value.as_ref().to_error_string(),
+            )
+            .into());
+        }
+    };
+
+    Ok(Value::Bool(mldsa65_verify_bool(
+        pubkey, message, signature, ctx,
+    )))
+}
+
+pub fn special_slh_dsa_sha2_128s_verify(
+    args: &[SymbolicExpression],
+    exec_state: &mut ExecutionState,
+    invoke_ctx: &InvocationContext,
+    context: &LocalContext,
+) -> Result<Value, VmExecutionError> {
+    // (slh-dsa-sha2-128s-verify message signature public-key context)
+    // message: (buff 1048576), signature: (buff 7856), public-key: (buff 32),
+    // context: (buff 255)
+    check_argument_count(4, args)?;
+
+    let arg0 = args
+        .first()
+        .ok_or(RuntimeCheckErrorKind::IncorrectArgumentCount(0, 4))?;
+    let message_value = eval(arg0, exec_state, invoke_ctx, context)?;
+    let message = match message_value.as_ref() {
+        Value::Sequence(SequenceData::Buffer(BuffData { data }))
+            if data.len() <= PQ_MESSAGE_MAX_LEN =>
+        {
+            data
+        }
+        _ => {
+            return Err(RuntimeCheckErrorKind::TypeValueError(
+                Box::new(pq_buff_type(PQ_MESSAGE_MAX_LEN)),
+                message_value.as_ref().to_error_string(),
+            )
+            .into());
+        }
+    };
+
+    runtime_cost(
+        ClarityCostFunction::SlhDsaSha2128sverify,
+        exec_state,
+        message.len(),
+    )?;
+
+    let arg1 = args
+        .get(1)
+        .ok_or(RuntimeCheckErrorKind::IncorrectArgumentCount(1, 4))?;
+    let signature_value = eval(arg1, exec_state, invoke_ctx, context)?;
+    let signature = match signature_value.as_ref() {
+        Value::Sequence(SequenceData::Buffer(BuffData { data }))
+            if data.len() <= SLHDSA_SHA2_128S_SIGNATURE_LEN =>
+        {
+            if data.len() != SLHDSA_SHA2_128S_SIGNATURE_LEN {
+                return Ok(Value::Bool(false));
+            }
+            data
+        }
+        _ => {
+            return Err(RuntimeCheckErrorKind::TypeValueError(
+                Box::new(pq_buff_type(SLHDSA_SHA2_128S_SIGNATURE_LEN)),
+                signature_value.as_ref().to_error_string(),
+            )
+            .into());
+        }
+    };
+
+    let arg2 = args
+        .get(2)
+        .ok_or(RuntimeCheckErrorKind::IncorrectArgumentCount(2, 4))?;
+    let pubkey_value = eval(arg2, exec_state, invoke_ctx, context)?;
+    let pubkey = match pubkey_value.as_ref() {
+        Value::Sequence(SequenceData::Buffer(BuffData { data }))
+            if data.len() <= SLHDSA_SHA2_128S_PUBLIC_KEY_LEN =>
+        {
+            if data.len() != SLHDSA_SHA2_128S_PUBLIC_KEY_LEN {
+                return Ok(Value::Bool(false));
+            }
+            data
+        }
+        _ => {
+            return Err(RuntimeCheckErrorKind::TypeValueError(
+                Box::new(pq_buff_type(SLHDSA_SHA2_128S_PUBLIC_KEY_LEN)),
+                pubkey_value.as_ref().to_error_string(),
+            )
+            .into());
+        }
+    };
+
+    let arg3 = args
+        .get(3)
+        .ok_or(RuntimeCheckErrorKind::IncorrectArgumentCount(3, 4))?;
+    let ctx_value = eval(arg3, exec_state, invoke_ctx, context)?;
+    let ctx = match ctx_value.as_ref() {
+        Value::Sequence(SequenceData::Buffer(BuffData { data }))
+            if data.len() <= PQ_CONTEXT_MAX_LEN =>
+        {
+            data
+        }
+        _ => {
+            return Err(RuntimeCheckErrorKind::TypeValueError(
+                Box::new(pq_buff_type(PQ_CONTEXT_MAX_LEN)),
+                ctx_value.as_ref().to_error_string(),
+            )
+            .into());
+        }
+    };
+
+    Ok(Value::Bool(slhdsa_sha2_128s_verify_bool(
+        pubkey, message, signature, ctx,
+    )))
+}
+
+/// Shared body of `(shake128 data output-length)` and `(shake256 data output-length)`.
+///
+/// `output-length` is a `uint` literal, checked statically to be in
+/// `1..=SHAKE_MAX_OUTPUT_LEN`; the bound is re-checked here because the runtime
+/// does not rely on analysis. The cost is charged on input bytes plus output bytes
+/// before hashing, so a call pays for both what it absorbs and what it squeezes.
+fn special_shake(
+    args: &[SymbolicExpression],
+    exec_state: &mut ExecutionState,
+    invoke_ctx: &InvocationContext,
+    context: &LocalContext,
+    cost_function: ClarityCostFunction,
+    xof: fn(&[u8], usize) -> Vec<u8>,
+) -> Result<Value, VmExecutionError> {
+    check_argument_count(2, args)?;
+
+    let output_len = match args[1].match_literal_value() {
+        Some(Value::UInt(n)) if *n >= 1 && *n <= SHAKE_MAX_OUTPUT_LEN as u128 => *n as usize,
+        // Analysis rejects a non-literal or out-of-range length.
+        _ => {
+            return Err(RuntimeCheckErrorKind::Unreachable(bounded_format!(
+                "shake output-length must be a uint literal in 1..={SHAKE_MAX_OUTPUT_LEN}"
+            ))
+            .into());
+        }
+    };
+
+    let data_value = eval(&args[0], exec_state, invoke_ctx, context)?;
+    let data = match data_value.as_ref() {
+        Value::Sequence(SequenceData::Buffer(BuffData { data })) => data,
+        _ => {
+            return Err(RuntimeCheckErrorKind::TypeValueError(
+                Box::new(TypeSignature::BUFFER_MAX),
+                data_value.as_ref().to_error_string(),
+            )
+            .into());
+        }
+    };
+
+    runtime_cost(
+        cost_function,
+        exec_state,
+        data.len().saturating_add(output_len),
+    )?;
+
+    Ok(Value::buff_from(xof(data, output_len))?)
+}
+
+pub fn special_shake128(
+    args: &[SymbolicExpression],
+    exec_state: &mut ExecutionState,
+    invoke_ctx: &InvocationContext,
+    context: &LocalContext,
+) -> Result<Value, VmExecutionError> {
+    special_shake(
+        args,
+        exec_state,
+        invoke_ctx,
+        context,
+        ClarityCostFunction::Shake128,
+        shake128,
+    )
+}
+
+pub fn special_shake256(
+    args: &[SymbolicExpression],
+    exec_state: &mut ExecutionState,
+    invoke_ctx: &InvocationContext,
+    context: &LocalContext,
+) -> Result<Value, VmExecutionError> {
+    special_shake(
+        args,
+        exec_state,
+        invoke_ctx,
+        context,
+        ClarityCostFunction::Shake256,
+        shake256,
+    )
 }
 
 pub fn native_ed25519_verify(args: Vec<Value>) -> Result<Value, VmExecutionError> {

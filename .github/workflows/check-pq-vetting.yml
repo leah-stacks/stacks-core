@@ -1,0 +1,79 @@
+# Vets the Rust post-quantum signature verifier crates behind the Clarity
+#   ml-dsa-*-verify / slh-dsa-*-verify builtins
+# against the official NIST ACVP known-answer vectors (conformance), against each
+# other (differential), against randomly generated signatures, and against
+# malformed input. The harness exits non-zero on any failure, so this job gates
+# merges. No post-quantum signature library is independently audited yet, so this
+# is the standing assurance for the libraries the builtins depend on.
+#
+# See contrib/tools/pq-signature-vetting/README.md.
+#
+# NOTE for reviewers: this is a standalone workflow that uses upstream actions
+# directly. Adapt it to the repo's CI wrappers (`./.github/wrappers/checkout`,
+# cache actions) and fan-out conventions as needed.
+name: "Checks: PQ Signature Vetting"
+run-name: "Checks: PQ Signature Vetting [${{ github.ref_name }}]"
+
+on:
+  workflow_dispatch:
+  merge_group:
+    types:
+      - checks_requested
+  pull_request:
+    types:
+      - opened
+      - reopened
+      - synchronize
+    paths:
+      - "stacks-common/src/util/mldsa.rs"
+      - "stacks-common/src/util/slhdsa.rs"
+      - "clarity/src/vm/functions/crypto.rs"
+      - "contrib/tools/pq-signature-vetting/**"
+      - ".github/workflows/check-pq-vetting.yml"
+
+# Set default permissions
+permissions:
+  contents: read
+
+# Configure concurrency
+concurrency:
+  group: pq-vetting-${{ github.head_ref || github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # Check if CI is enabled
+  check-ci:
+    name: "Check: CI Enabled"
+    uses: ./.github/workflows/__check-ci.yml
+
+  pq-vetting:
+    name: "Check: PQ Signature Vetting"
+    needs:
+      - check-ci
+    if: needs.check-ci.outputs.enabled == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      # The harness is a standalone tool (excluded from the workspace); build it
+      # with stable rather than the workspace's pinned toolchain.
+      RUSTUP_TOOLCHAIN: stable
+      TOOL_DIR: contrib/tools/pq-signature-vetting
+    steps:
+      - name: Checkout the latest code
+        uses: actions/checkout@v4
+
+      - name: Install the stable Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Fetch the NIST ACVP vectors
+        run: |
+          mkdir -p "$TOOL_DIR/vectors"
+          curl -sSL --fail -o "$TOOL_DIR/vectors/ml-dsa-sigver.json" \
+            https://raw.githubusercontent.com/usnistgov/ACVP-Server/master/gen-val/json-files/ML-DSA-sigVer-FIPS204/internalProjection.json
+          curl -sSL --fail -o "$TOOL_DIR/vectors/slh-dsa-sigver.json" \
+            https://raw.githubusercontent.com/usnistgov/ACVP-Server/master/gen-val/json-files/SLH-DSA-sigVer-FIPS205/internalProjection.json
+
+      - name: Run the vetting harness
+        working-directory: ${{ env.TOOL_DIR }}
+        run: cargo run --release

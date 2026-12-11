@@ -25,12 +25,15 @@ pub mod db;
 pub mod ed25519;
 pub mod hash;
 pub mod lru_cache;
+pub mod mldsa;
 pub mod pair;
 pub mod pipe;
 pub mod retry;
 pub mod secp256k1;
 pub mod secp256r1;
 pub mod serde_serializers;
+pub mod shake;
+pub mod slhdsa;
 pub mod uint;
 pub mod vrf;
 

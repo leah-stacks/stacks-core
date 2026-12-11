@@ -1552,6 +1552,80 @@ NIST P-256 curve (also known as secp256r1).",
     notices: &[],
 };
 
+const MLDSA65VERIFY_API: SpecialAPI = SpecialAPI {
+    input_type: "(buff 1048576), (buff 3309), (buff 1952), (buff 255)",
+    snippet: "ml-dsa-65-verify ${1:message} ${2:signature} ${3:public-key} ${4:context})",
+    output_type: "bool",
+    signature: "(ml-dsa-65-verify message signature public-key context)",
+    description: "The `ml-dsa-65-verify` function verifies that the provided ML-DSA-65 (FIPS 204)
+`signature` of `message` under `context` was produced by the private key corresponding to
+`public-key`. ML-DSA-65 is a post-quantum, lattice-based signature scheme (NIST security
+category 3). The `signature` is the 3309-byte FIPS 204 encoded signature, `public-key` is the
+1952-byte encoded verification key, and `context` is the FIPS 204 context string (up to 255
+bytes, and often empty). Verification uses the pure FIPS 204 external interface, with no
+pre-hash. The function returns `false` for a signature or public key of the wrong length.",
+    example: "(ml-dsa-65-verify 0x68656c6c6f
+    0x00 ;; TODO(SIP): 3309-byte ML-DSA-65 signature
+    0x00 ;; TODO(SIP): 1952-byte ML-DSA-65 public key
+    0x) ;; empty context ;; Returns false",
+    notices: &[],
+};
+
+const SLHDSA128SVERIFY_API: SpecialAPI = SpecialAPI {
+    input_type: "(buff 1048576), (buff 7856), (buff 32), (buff 255)",
+    snippet: "slh-dsa-sha2-128s-verify ${1:message} ${2:signature} ${3:public-key} ${4:context})",
+    output_type: "bool",
+    signature: "(slh-dsa-sha2-128s-verify message signature public-key context)",
+    description: "The `slh-dsa-sha2-128s-verify` function verifies that the provided
+SLH-DSA-SHA2-128s (FIPS 205) `signature` of `message` under `context` was produced by the
+private key corresponding to `public-key`. SLH-DSA is a post-quantum, hash-based signature
+scheme; the SHA2-128s parameter set is NIST security category 1. The `signature` is the
+7856-byte FIPS 205 encoded signature, `public-key` is the 32-byte encoded verification key, and
+`context` is the FIPS 205 context string (up to 255 bytes, and often empty). Verification uses
+the pure FIPS 205 external interface, with no pre-hash. The function returns `false` for a
+signature or public key of the wrong length.",
+    example: "(slh-dsa-sha2-128s-verify 0x68656c6c6f
+    0x00 ;; TODO(SIP): 7856-byte SLH-DSA-SHA2-128s signature
+    0x00 ;; TODO(SIP): 32-byte SLH-DSA-SHA2-128s public key
+    0x) ;; empty context ;; Returns false",
+    notices: &[],
+};
+
+const SHAKE128_API: SpecialAPI = SpecialAPI {
+    input_type: "(buff 1048576), uint",
+    snippet: "shake128 ${1:data} ${2:output-length}",
+    output_type: "(buff output-length)",
+    signature: "(shake128 data output-length)",
+    description: "The `shake128` function computes the FIPS 202 SHAKE128 extendable-output
+function over `data` and returns the first `output-length` bytes. `output-length` must be a
+`uint` literal from 1 to 4096; the result type is `(buff output-length)`. The runtime cost is
+charged on the input length plus `output-length`.
+
+SHAKE128 is the extendable-output function ML-DSA (FIPS 204) uses to expand a public seed
+into its matrix, so a contract can reproduce that expansion from a seed. Unlike `keccak256`,
+which uses the original Keccak padding, this is the standardized FIPS 202 function.",
+    example: "(shake128 0x u32) ;; Returns 0x7f9c2ba4e88f827d616045507605853ed73b8093f6efbc88eb1a6eacfa66ef26
+(shake128 0x616263 u16) ;; Returns 0x5881092dd818bf5cf8a3ddb793fbcba7",
+    notices: &[],
+};
+
+const SHAKE256_API: SpecialAPI = SpecialAPI {
+    input_type: "(buff 1048576), uint",
+    snippet: "shake256 ${1:data} ${2:output-length}",
+    output_type: "(buff output-length)",
+    signature: "(shake256 data output-length)",
+    description: "The `shake256` function computes the FIPS 202 SHAKE256 extendable-output
+function over `data` and returns the first `output-length` bytes. `output-length` must be a
+`uint` literal from 1 to 4096; the result type is `(buff output-length)`. The runtime cost is
+charged on the input length plus `output-length`.
+
+SHAKE256 is used inside ML-DSA (FIPS 204), SLH-DSA (FIPS 205) and Falcon, and to derive
+Fiat-Shamir challenges from proof transcripts. Unlike `keccak256`, which uses the original
+Keccak padding, this is the standardized FIPS 202 function.",
+    example: "(shake256 0x616263 u32) ;; Returns 0x483366601360a8771c6863080cc4114d8db44530f8f1e1ee4f94ea37e78b5739",
+    notices: &[],
+};
+
 const VERIFY_MERKLE_PROOF_API: SpecialAPI = SpecialAPI {
     input_type: "(buff 32), (buff 32), uint, uint, (list 24 (buff 32))",
     snippet: "verify-merkle-proof ${1:leaf-hash} ${2:root-hash} ${3:tx-index} ${4:tx-count} ${5:sibling-hashes}",
@@ -3319,6 +3393,10 @@ pub fn make_api_reference(function: &NativeFunctions) -> FunctionAPI {
         AllowanceWithPox => make_for_special(&ALLOWANCE_WITH_POX, function),
         AllowanceAll => make_for_special(&ALLOWANCE_WITH_ALL, function),
         Secp256r1Verify => make_for_special(&SECP256R1VERIFY_API, function),
+        MlDsa65Verify => make_for_special(&MLDSA65VERIFY_API, function),
+        SlhDsaSha2128sVerify => make_for_special(&SLHDSA128SVERIFY_API, function),
+        Shake128 => make_for_special(&SHAKE128_API, function),
+        Shake256 => make_for_special(&SHAKE256_API, function),
         VerifyMerkleProof => make_for_special(&VERIFY_MERKLE_PROOF_API, function),
         GetBitcoinTxOutput => make_for_special(&GET_BITCOIN_TX_OUTPUT_API, function),
         Ed25519Verify => make_for_special(&ED25519VERIFY_API, function),

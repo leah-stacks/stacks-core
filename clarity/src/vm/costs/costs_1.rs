@@ -766,6 +766,35 @@ impl CostValues for Costs1 {
         Err(RuntimeError::NotImplemented.into())
     }
 
+    fn cost_mldsa65verify(_n: u64) -> Result<ExecutionCost, VmExecutionError> {
+        // TODO(SIP): ML-DSA-65 activates at Clarity 6. Its runtime cost is set from a
+        // criterion benchmark of the native verify, calibrated against secp256r1-verify
+        // (runtime 51750) and rounded up, in the Clarity-6 cost table. NotImplemented
+        // until that benchmark lands.
+        Err(RuntimeError::NotImplemented.into())
+    }
+
+    fn cost_slhdsasha2128sverify(_n: u64) -> Result<ExecutionCost, VmExecutionError> {
+        // TODO(SIP Q7): SLH-DSA-SHA2-128s runtime cost, from a criterion benchmark of the
+        // native verify, calibrated to this table and rounded up. NotImplemented until the
+        // benchmark lands.
+        Err(RuntimeError::NotImplemented.into())
+    }
+
+    fn cost_shake128(_n: u64) -> Result<ExecutionCost, VmExecutionError> {
+        // TODO(SIP): SHAKE128 (Clarity 6) runtime cost. n = input bytes + output bytes,
+        // so a call pays for what it absorbs and what it squeezes. Set it from a
+        // criterion benchmark of the native XOF, as linear(n) calibrated to this table
+        // and rounded up. NotImplemented until the benchmark lands.
+        Err(RuntimeError::NotImplemented.into())
+    }
+
+    fn cost_shake256(_n: u64) -> Result<ExecutionCost, VmExecutionError> {
+        // TODO(SIP): SHAKE256 (Clarity 6) runtime cost; same shape as cost_shake128.
+        // NotImplemented until the benchmark lands.
+        Err(RuntimeError::NotImplemented.into())
+    }
+
     fn cost_verify_merkle_proof(_n: u64) -> Result<ExecutionCost, VmExecutionError> {
         Err(RuntimeError::NotImplemented.into())
     }

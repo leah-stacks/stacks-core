@@ -787,6 +787,100 @@ fn check_secp256r1_verify(
     Ok(TypeSignature::BoolType)
 }
 
+fn check_mldsa65_verify(
+    checker: &mut TypeChecker,
+    args: &[SymbolicExpression],
+    context: &TypingContext,
+) -> Result<TypeSignature, StaticCheckError> {
+    check_argument_count(4, args)?;
+    let signature_type = TypeSignature::SequenceType(SequenceSubtype::BufferType(
+        BufferLength::try_from(stacks_common::util::mldsa::MLDSA65_SIGNATURE_LEN as u32)
+            .expect("FATAL: ML-DSA signature length constant out of range"),
+    ));
+    let pubkey_type = TypeSignature::SequenceType(SequenceSubtype::BufferType(
+        BufferLength::try_from(stacks_common::util::mldsa::MLDSA65_PUBLIC_KEY_LEN as u32)
+            .expect("FATAL: ML-DSA public key length constant out of range"),
+    ));
+    let context_type = TypeSignature::SequenceType(SequenceSubtype::BufferType(
+        BufferLength::try_from(stacks_common::util::mldsa::MLDSA_MAX_CONTEXT_LEN as u32)
+            .expect("FATAL: ML-DSA context length constant out of range"),
+    ));
+    checker.type_check_expects(&args[0], context, &TypeSignature::BUFFER_MAX)?;
+    checker.type_check_expects(&args[1], context, &signature_type)?;
+    checker.type_check_expects(&args[2], context, &pubkey_type)?;
+    checker.type_check_expects(&args[3], context, &context_type)?;
+    Ok(TypeSignature::BoolType)
+}
+
+fn check_slh_dsa_sha2_128s_verify(
+    checker: &mut TypeChecker,
+    args: &[SymbolicExpression],
+    context: &TypingContext,
+) -> Result<TypeSignature, StaticCheckError> {
+    check_argument_count(4, args)?;
+    let signature_type = TypeSignature::SequenceType(SequenceSubtype::BufferType(
+        BufferLength::try_from(stacks_common::util::slhdsa::SLHDSA_SHA2_128S_SIGNATURE_LEN as u32)
+            .expect("FATAL: SLH-DSA signature length constant out of range"),
+    ));
+    let pubkey_type = TypeSignature::SequenceType(SequenceSubtype::BufferType(
+        BufferLength::try_from(stacks_common::util::slhdsa::SLHDSA_SHA2_128S_PUBLIC_KEY_LEN as u32)
+            .expect("FATAL: SLH-DSA public key length constant out of range"),
+    ));
+    let context_type = TypeSignature::SequenceType(SequenceSubtype::BufferType(
+        BufferLength::try_from(stacks_common::util::slhdsa::SLHDSA_MAX_CONTEXT_LEN as u32)
+            .expect("FATAL: SLH-DSA context length constant out of range"),
+    ));
+    checker.type_check_expects(&args[0], context, &TypeSignature::BUFFER_MAX)?;
+    checker.type_check_expects(&args[1], context, &signature_type)?;
+    checker.type_check_expects(&args[2], context, &pubkey_type)?;
+    checker.type_check_expects(&args[3], context, &context_type)?;
+    Ok(TypeSignature::BoolType)
+}
+
+/// Type-check `(shake128 data output-length)` / `(shake256 data output-length)`.
+///
+/// `output-length` must be a `uint` literal in `1..=SHAKE_MAX_OUTPUT_LEN`, so the
+/// result type `(buff output-length)` is known statically, following the
+/// `as-max-len?` precedent for a literal length argument.
+fn check_shake(
+    checker: &mut TypeChecker,
+    args: &[SymbolicExpression],
+    context: &TypingContext,
+) -> Result<TypeSignature, StaticCheckError> {
+    check_argument_count(2, args)?;
+
+    let output_len = match args[1].expr {
+        SymbolicExpressionType::LiteralValue(Value::UInt(output_len)) => output_len,
+        _ => {
+            let output_len_type = checker.type_check(&args[1], context)?;
+            return Err(StaticCheckErrorKind::TypeError(
+                Box::new(TypeSignature::UIntType),
+                Box::new(output_len_type),
+            )
+            .into());
+        }
+    };
+    runtime_cost(
+        ClarityCostFunction::AnalysisTypeAnnotate,
+        checker,
+        TypeSignature::UIntType.charged_type_size(&checker.epoch)?,
+    )?;
+    checker
+        .type_map
+        .set_type(&args[1], TypeSignature::UIntType)?;
+
+    if output_len == 0 || output_len > stacks_common::util::shake::SHAKE_MAX_OUTPUT_LEN as u128 {
+        return Err(StaticCheckErrorKind::ValueOutOfBounds.into());
+    }
+    let output_type = TypeSignature::SequenceType(SequenceSubtype::BufferType(
+        BufferLength::try_from(output_len as u32)
+            .map_err(|_| StaticCheckErrorKind::ValueOutOfBounds)?,
+    ));
+
+    checker.type_check_expects(&args[0], context, &TypeSignature::BUFFER_MAX)?;
+    Ok(output_type)
+}
+
 fn check_ed25519_verify(
     checker: &mut TypeChecker,
     args: &[SymbolicExpression],
@@ -1369,6 +1463,9 @@ impl TypedNativeFunction {
             | AllowanceWithPox
             | AllowanceAll => Special(SpecialNativeFunction(&post_conditions::check_allowance_err)),
             Secp256r1Verify => Special(SpecialNativeFunction(&check_secp256r1_verify)),
+            MlDsa65Verify => Special(SpecialNativeFunction(&check_mldsa65_verify)),
+            SlhDsaSha2128sVerify => Special(SpecialNativeFunction(&check_slh_dsa_sha2_128s_verify)),
+            Shake128 | Shake256 => Special(SpecialNativeFunction(&check_shake)),
             VerifyMerkleProof => Special(SpecialNativeFunction(&check_verify_merkle_proof)),
             GetBitcoinTxOutput => Special(SpecialNativeFunction(&check_get_bitcoin_tx_output)),
             Ed25519Verify => Special(SpecialNativeFunction(&check_ed25519_verify)),
