@@ -194,6 +194,8 @@ define_versioned_named_enum_with_max!(NativeFunctions(ClarityVersion) {
     Secp256r1Verify("secp256r1-verify", ClarityVersion::Clarity4, None),
     MlDsa65Verify("ml-dsa-65-verify", ClarityVersion::Clarity6, None),
     SlhDsaSha2128sVerify("slh-dsa-sha2-128s-verify", ClarityVersion::Clarity6, None),
+    Shake128("shake128", ClarityVersion::Clarity6, None),
+    Shake256("shake256", ClarityVersion::Clarity6, None),
     VerifyMerkleProof("verify-merkle-proof", ClarityVersion::Clarity6, None),
     GetBitcoinTxOutput("get-bitcoin-tx-output?", ClarityVersion::Clarity6, None),
     Ed25519Verify("ed25519-verify", ClarityVersion::Clarity6, None),
@@ -580,13 +582,13 @@ pub fn lookup_reserved_functions(
             Secp256r1Verify => {
                 Special("native_secp256r1-verify", &crypto::special_secp256r1_verify)
             }
-            MlDsa65Verify => {
-                Special("native_ml-dsa-65-verify", &crypto::special_mldsa65_verify)
-            }
+            MlDsa65Verify => Special("native_ml-dsa-65-verify", &crypto::special_mldsa65_verify),
             SlhDsaSha2128sVerify => Special(
                 "native_slh-dsa-sha2-128s-verify",
                 &crypto::special_slh_dsa_sha2_128s_verify,
             ),
+            Shake128 => Special("native_shake128", &crypto::special_shake128),
+            Shake256 => Special("native_shake256", &crypto::special_shake256),
             VerifyMerkleProof => Native205(
                 "native_verify_merkle_proof",
                 NativeHandle::MoreArg(&bitcoin::native_verify_merkle_proof),

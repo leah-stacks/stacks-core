@@ -1943,7 +1943,10 @@ fn pq_verify_nist_acvp_vectors() {
     let vectors: serde_json::Value =
         serde_json::from_str(raw).expect("failed to parse pq_test_vectors.json");
 
-    for v in vectors.as_array().expect("expected a JSON array of vectors") {
+    for v in vectors
+        .as_array()
+        .expect("expected a JSON array of vectors")
+    {
         let alg = v["alg"].as_str().unwrap();
         let func = match alg {
             "ml-dsa-65" => "ml-dsa-65-verify",
@@ -1979,4 +1982,63 @@ fn pq_verify_nist_acvp_vectors() {
             expected
         );
     }
+}
+
+/// `shake128` / `shake256` return the FIPS 202 output for the requested length.
+/// Expected values from Python's hashlib.shake_128 / shake_256.
+#[test]
+fn test_shake_known_answers() {
+    let cases = [
+        (
+            "(shake128 0x u32)",
+            "7f9c2ba4e88f827d616045507605853ed73b8093f6efbc88eb1a6eacfa66ef26",
+        ),
+        (
+            "(shake128 0x616263 u32)",
+            "5881092dd818bf5cf8a3ddb793fbcba74097d5c526a6d35f97b83351940f2cc8",
+        ),
+        (
+            "(shake128 0x616263 u16)",
+            "5881092dd818bf5cf8a3ddb793fbcba7",
+        ),
+        (
+            "(shake256 0x u64)",
+            "46b9dd2b0ba88d13233b3feb743eeb243fcd52ea62b81b82b50c27646ed5762f\
+             d75dc4ddd8c0f200cb05019d67b592f6fc821c49479ab48640292eacb3b7c4be",
+        ),
+        (
+            "(shake256 0x616263 u32)",
+            "483366601360a8771c6863080cc4114d8db44530f8f1e1ee4f94ea37e78b5739",
+        ),
+        (
+            "(shake128 0x68656c6c6f u32)",
+            "8eb4b6a932f280335ee1a279f8c208a349e7bc65daf831d3021c213825292463",
+        ),
+    ];
+    for (program, expected_hex) in cases {
+        let result = execute_with_parameters(
+            program,
+            ClarityVersion::latest(),
+            StacksEpochId::latest(),
+            false,
+        )
+        .expect("execution should succeed")
+        .expect("should return a value");
+        assert_eq!(
+            Value::buff_from(hex_bytes(expected_hex).unwrap()).unwrap(),
+            result,
+            "{program}"
+        );
+    }
+
+    // The maximum output length returns exactly that many bytes.
+    let result = execute_with_parameters(
+        "(len (shake256 0x00 u4096))",
+        ClarityVersion::latest(),
+        StacksEpochId::latest(),
+        false,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(Value::UInt(4096), result);
 }

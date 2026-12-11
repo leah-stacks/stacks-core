@@ -1,0 +1,1 @@
+Added the Clarity 6 builtins `shake128` and `shake256`, which compute the FIPS 202 SHAKE extendable-output functions over a buffer and return a `uint`-literal number of bytes (1 to 4096). Runtime costs are not set yet.

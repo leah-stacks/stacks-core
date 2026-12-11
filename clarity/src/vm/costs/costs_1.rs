@@ -781,6 +781,20 @@ impl CostValues for Costs1 {
         Err(RuntimeError::NotImplemented.into())
     }
 
+    fn cost_shake128(_n: u64) -> Result<ExecutionCost, VmExecutionError> {
+        // TODO(SIP): SHAKE128 (Clarity 6) runtime cost. n = input bytes + output bytes,
+        // so a call pays for what it absorbs and what it squeezes. Set it from a
+        // criterion benchmark of the native XOF, as linear(n) calibrated to this table
+        // and rounded up. NotImplemented until the benchmark lands.
+        Err(RuntimeError::NotImplemented.into())
+    }
+
+    fn cost_shake256(_n: u64) -> Result<ExecutionCost, VmExecutionError> {
+        // TODO(SIP): SHAKE256 (Clarity 6) runtime cost; same shape as cost_shake128.
+        // NotImplemented until the benchmark lands.
+        Err(RuntimeError::NotImplemented.into())
+    }
+
     fn cost_verify_merkle_proof(_n: u64) -> Result<ExecutionCost, VmExecutionError> {
         Err(RuntimeError::NotImplemented.into())
     }

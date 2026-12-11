@@ -18,19 +18,21 @@ use clarity_types::types::MAX_VALUE_SIZE;
 use stacks_common::address::{
     AddressHashMode, C32_ADDRESS_VERSION_MAINNET_SINGLESIG, C32_ADDRESS_VERSION_TESTNET_SINGLESIG,
 };
+use stacks_common::bounded_format;
 use stacks_common::types::chainstate::StacksAddress;
 use stacks_common::util::ed25519::ed25519_verify;
 use stacks_common::util::hash;
-use stacks_common::util::secp256k1::{
-    Secp256k1PublicKey, secp256k1_decompress, secp256k1_recover_rsv, secp256k1_verify,
-};
 use stacks_common::util::mldsa::{
     MLDSA65_PUBLIC_KEY_LEN, MLDSA65_SIGNATURE_LEN, mldsa65_verify_bool,
 };
+use stacks_common::util::secp256k1::{
+    Secp256k1PublicKey, secp256k1_decompress, secp256k1_recover_rsv, secp256k1_verify,
+};
+use stacks_common::util::secp256r1::{secp256r1_verify, secp256r1_verify_digest};
+use stacks_common::util::shake::{SHAKE_MAX_OUTPUT_LEN, shake128, shake256};
 use stacks_common::util::slhdsa::{
     SLHDSA_SHA2_128S_PUBLIC_KEY_LEN, SLHDSA_SHA2_128S_SIGNATURE_LEN, slhdsa_sha2_128s_verify_bool,
 };
-use stacks_common::util::secp256r1::{secp256r1_verify, secp256r1_verify_digest};
 
 use crate::vm::contexts::{ExecutionState, InvocationContext};
 use crate::vm::costs::cost_functions::ClarityCostFunction;
@@ -390,7 +392,11 @@ pub fn special_mldsa65_verify(
     };
 
     // Runtime cost is linear in the message length (see the cost functions).
-    runtime_cost(ClarityCostFunction::MlDsa65verify, exec_state, message.len())?;
+    runtime_cost(
+        ClarityCostFunction::MlDsa65verify,
+        exec_state,
+        message.len(),
+    )?;
 
     // Signature: wrong length returns `false` (FIPS 204 and the SIP), not an error.
     let arg1 = args
@@ -564,6 +570,86 @@ pub fn special_slh_dsa_sha2_128s_verify(
     Ok(Value::Bool(slhdsa_sha2_128s_verify_bool(
         pubkey, message, signature, ctx,
     )))
+}
+
+/// Shared body of `(shake128 data output-length)` and `(shake256 data output-length)`.
+///
+/// `output-length` is a `uint` literal, checked statically to be in
+/// `1..=SHAKE_MAX_OUTPUT_LEN`; the bound is re-checked here because the runtime
+/// does not rely on analysis. The cost is charged on input bytes plus output bytes
+/// before hashing, so a call pays for both what it absorbs and what it squeezes.
+fn special_shake(
+    args: &[SymbolicExpression],
+    exec_state: &mut ExecutionState,
+    invoke_ctx: &InvocationContext,
+    context: &LocalContext,
+    cost_function: ClarityCostFunction,
+    xof: fn(&[u8], usize) -> Vec<u8>,
+) -> Result<Value, VmExecutionError> {
+    check_argument_count(2, args)?;
+
+    let output_len = match args[1].match_literal_value() {
+        Some(Value::UInt(n)) if *n >= 1 && *n <= SHAKE_MAX_OUTPUT_LEN as u128 => *n as usize,
+        // Analysis rejects a non-literal or out-of-range length.
+        _ => {
+            return Err(RuntimeCheckErrorKind::Unreachable(bounded_format!(
+                "shake output-length must be a uint literal in 1..={SHAKE_MAX_OUTPUT_LEN}"
+            ))
+            .into());
+        }
+    };
+
+    let data_value = eval(&args[0], exec_state, invoke_ctx, context)?;
+    let data = match data_value.as_ref() {
+        Value::Sequence(SequenceData::Buffer(BuffData { data })) => data,
+        _ => {
+            return Err(RuntimeCheckErrorKind::TypeValueError(
+                Box::new(TypeSignature::BUFFER_MAX),
+                data_value.as_ref().to_error_string(),
+            )
+            .into());
+        }
+    };
+
+    runtime_cost(
+        cost_function,
+        exec_state,
+        data.len().saturating_add(output_len),
+    )?;
+
+    Ok(Value::buff_from(xof(data, output_len))?)
+}
+
+pub fn special_shake128(
+    args: &[SymbolicExpression],
+    exec_state: &mut ExecutionState,
+    invoke_ctx: &InvocationContext,
+    context: &LocalContext,
+) -> Result<Value, VmExecutionError> {
+    special_shake(
+        args,
+        exec_state,
+        invoke_ctx,
+        context,
+        ClarityCostFunction::Shake128,
+        shake128,
+    )
+}
+
+pub fn special_shake256(
+    args: &[SymbolicExpression],
+    exec_state: &mut ExecutionState,
+    invoke_ctx: &InvocationContext,
+    context: &LocalContext,
+) -> Result<Value, VmExecutionError> {
+    special_shake(
+        args,
+        exec_state,
+        invoke_ctx,
+        context,
+        ClarityCostFunction::Shake256,
+        shake256,
+    )
 }
 
 pub fn native_ed25519_verify(args: Vec<Value>) -> Result<Value, VmExecutionError> {

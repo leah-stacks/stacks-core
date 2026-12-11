@@ -596,6 +596,20 @@ impl CostValues for Costs5 {
         // so the builtin is wired but deliberately not yet callable on-chain.
         Err(crate::vm::errors::RuntimeError::NotImplemented.into())
     }
+
+    fn cost_shake128(_n: u64) -> Result<ExecutionCost, VmExecutionError> {
+        // TODO(SIP): SHAKE128 (Clarity 6) runtime cost. n = input bytes + output bytes,
+        // so a call pays for what it absorbs and what it squeezes. Set it from a
+        // criterion benchmark of the native XOF, as linear(n) calibrated to this table
+        // and rounded up. NotImplemented until the benchmark lands.
+        Err(crate::vm::errors::RuntimeError::NotImplemented.into())
+    }
+
+    fn cost_shake256(_n: u64) -> Result<ExecutionCost, VmExecutionError> {
+        // TODO(SIP): SHAKE256 (Clarity 6) runtime cost; same shape as cost_shake128.
+        // NotImplemented until the benchmark lands.
+        Err(crate::vm::errors::RuntimeError::NotImplemented.into())
+    }
     // Bench: verify-merkle-proof/siblings sibling_count=[1..24]; 14,885 instrs/sibling + 3,057,211 base.
     // n = sibling_count. 14885/80000 ≈ 0.186 units/sibling; linear(n >> 2, 1, 38): 1 unit per 4 siblings + 38.
     fn cost_verify_merkle_proof(n: u64) -> Result<ExecutionCost, VmExecutionError> {

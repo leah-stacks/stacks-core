@@ -1591,6 +1591,41 @@ signature or public key of the wrong length.",
     notices: &[],
 };
 
+const SHAKE128_API: SpecialAPI = SpecialAPI {
+    input_type: "(buff 1048576), uint",
+    snippet: "shake128 ${1:data} ${2:output-length}",
+    output_type: "(buff output-length)",
+    signature: "(shake128 data output-length)",
+    description: "The `shake128` function computes the FIPS 202 SHAKE128 extendable-output
+function over `data` and returns the first `output-length` bytes. `output-length` must be a
+`uint` literal from 1 to 4096; the result type is `(buff output-length)`. The runtime cost is
+charged on the input length plus `output-length`.
+
+SHAKE128 is the extendable-output function ML-DSA (FIPS 204) uses to expand a public seed
+into its matrix, so a contract can reproduce that expansion from a seed. Unlike `keccak256`,
+which uses the original Keccak padding, this is the standardized FIPS 202 function.",
+    example: "(shake128 0x u32) ;; Returns 0x7f9c2ba4e88f827d616045507605853ed73b8093f6efbc88eb1a6eacfa66ef26
+(shake128 0x616263 u16) ;; Returns 0x5881092dd818bf5cf8a3ddb793fbcba7",
+    notices: &[],
+};
+
+const SHAKE256_API: SpecialAPI = SpecialAPI {
+    input_type: "(buff 1048576), uint",
+    snippet: "shake256 ${1:data} ${2:output-length}",
+    output_type: "(buff output-length)",
+    signature: "(shake256 data output-length)",
+    description: "The `shake256` function computes the FIPS 202 SHAKE256 extendable-output
+function over `data` and returns the first `output-length` bytes. `output-length` must be a
+`uint` literal from 1 to 4096; the result type is `(buff output-length)`. The runtime cost is
+charged on the input length plus `output-length`.
+
+SHAKE256 is used inside ML-DSA (FIPS 204), SLH-DSA (FIPS 205) and Falcon, and to derive
+Fiat-Shamir challenges from proof transcripts. Unlike `keccak256`, which uses the original
+Keccak padding, this is the standardized FIPS 202 function.",
+    example: "(shake256 0x616263 u32) ;; Returns 0x483366601360a8771c6863080cc4114d8db44530f8f1e1ee4f94ea37e78b5739",
+    notices: &[],
+};
+
 const VERIFY_MERKLE_PROOF_API: SpecialAPI = SpecialAPI {
     input_type: "(buff 32), (buff 32), uint, uint, (list 24 (buff 32))",
     snippet: "verify-merkle-proof ${1:leaf-hash} ${2:root-hash} ${3:tx-index} ${4:tx-count} ${5:sibling-hashes}",
@@ -3360,6 +3395,8 @@ pub fn make_api_reference(function: &NativeFunctions) -> FunctionAPI {
         Secp256r1Verify => make_for_special(&SECP256R1VERIFY_API, function),
         MlDsa65Verify => make_for_special(&MLDSA65VERIFY_API, function),
         SlhDsaSha2128sVerify => make_for_special(&SLHDSA128SVERIFY_API, function),
+        Shake128 => make_for_special(&SHAKE128_API, function),
+        Shake256 => make_for_special(&SHAKE256_API, function),
         VerifyMerkleProof => make_for_special(&VERIFY_MERKLE_PROOF_API, function),
         GetBitcoinTxOutput => make_for_special(&GET_BITCOIN_TX_OUTPUT_API, function),
         Ed25519Verify => make_for_special(&ED25519VERIFY_API, function),
