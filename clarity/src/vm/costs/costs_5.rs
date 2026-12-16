@@ -581,28 +581,36 @@ impl CostValues for Costs5 {
         Ok(ExecutionCost::runtime(38))
     }
 
-    // Bench: ml-dsa-65-verify/valid-signature message_bytes=[1..65536]; 207 instrs/byte + 6,414,164
-    // at 1 byte. Measured with real signatures, so the count is a full verification and not the
-    // early reject that filler bytes take (5,330,685 instrs).
-    // Base: this run's `+` baseline was 2,913,487 against 3,012,293 for the run this table was
-    // calibrated on; adding that 98,806 offset gives 6,512,970 instrs → 81 units.
+    // Bench: ml-dsa-65-verify, real signatures, message_bytes=[1..1048576] (the full accepted
+    // range), with an empty context and with the longest one (255 bytes):
+    //   empty context:    6,416,517 instrs at 1 byte, 217,227,656 at 1 MiB
+    //   255-byte context: 6,474,618 instrs at 1 byte, 217,315,956 at 1 MiB (≈201 instrs/byte)
+    // Real signatures, so each count is a full verification and not the early reject that filler
+    // bytes take (5,333,061 instrs at 1 byte).
+    // Calibration: that run's `+` baseline was 2,915,851 instrs against 3,012,293 for the run this
+    // table was calibrated on, so 96,442 is added to each count before converting to units.
+    // Rule: the estimate is at or above the adjusted 255-byte-context count at every measured
+    // size. `cost_mldsa65verify_covers_measured_instructions` checks exactly that.
+    // Base: 6,474,618 + 96,442 = 6,571,060 instrs → 82.1 → 83 units, rounded up.
     // Dispatch: NativeFunction205 with cost_input_mldsa65_verify → n = message bytes. The
-    // signature, public key and context have fixed or tightly bounded sizes and are in the base.
-    // Slope: 207/80000 ≈ 1 unit per 386 bytes. >> 8 (÷256) keeps the estimate at or above the
-    // measurement at every size; >> 9 (÷512) falls below it from about 4 KiB (16% low at 64 KiB).
+    // signature and public key have fixed sizes, and the worst-case context is in the base.
+    // Slope: >> 8 (÷256) satisfies the rule and overcharges the per-byte slope by about half at
+    // 1 MiB. >> 9 (÷512), used for the hashes above, falls below the measurement from about
+    // 4 KiB (22% low at 1 MiB).
     fn cost_mldsa65verify(n: u64) -> Result<ExecutionCost, VmExecutionError> {
-        Ok(ExecutionCost::runtime(linear(n >> 8, 1, 81)))
+        Ok(ExecutionCost::runtime(linear(n >> 8, 1, 83)))
     }
-    // Bench: shake128/input-bytes buffer_bytes=[1..65536]; 198 instrs/byte + 2,934,124 base.
+    // Bench: shake128/input-bytes buffer_bytes=[1..65536]; 198 instrs/byte + 2,936,485 base.
     //        shake128/output-bytes output_bytes=[1..4096]; 38 instrs/byte.
     // Dispatch: SpecialFunction → n = input bytes + output bytes. Within 1% of sha256 on input
-    // (206 instrs/byte in the same run) and cheaper per output byte, so the sha256 formula
-    // covers both. Base with the offset above: 3,032,930 instrs → 38 units.
+    // (206 instrs/byte in the same run) and cheaper per output byte, so it is priced exactly like
+    // sha256, including that formula's slight undercharge of the per-byte slope (see the >> 9
+    // note on cost_hash160). Base with the 96,442 offset: 3,032,927 instrs → 38 units.
     fn cost_shake128(n: u64) -> Result<ExecutionCost, VmExecutionError> {
         Ok(ExecutionCost::runtime(linear(n >> 9, 1, 38)))
     }
-    // Bench: shake256/input-bytes buffer_bytes=[1..65536]; 207 instrs/byte + 2,934,151 base.
-    //        shake256/output-bytes output_bytes=[1..4096]; 48 instrs/byte. Same formula.
+    // Bench: shake256/input-bytes buffer_bytes=[1..65536]; 207 instrs/byte + 2,936,517 base.
+    //        shake256/output-bytes output_bytes=[1..4096]; 47 instrs/byte. Same formula.
     fn cost_shake256(n: u64) -> Result<ExecutionCost, VmExecutionError> {
         Ok(ExecutionCost::runtime(linear(n >> 9, 1, 38)))
     }
@@ -645,17 +653,17 @@ mod tests {
         cost.runtime
     }
 
-    /// `ml-dsa-65-verify`: 81 units plus one per 256 message bytes.
+    /// `ml-dsa-65-verify`: 83 units plus one per 256 message bytes.
     #[test]
     fn cost_mldsa65verify_formula() {
         for (message_bytes, expected) in [
-            (0, 81),
-            (1, 81),
-            (255, 81),
-            (256, 82),
-            (4096, 97),
-            (65536, 337),
-            (1_048_576, 4177),
+            (0, 83),
+            (1, 83),
+            (255, 83),
+            (256, 84),
+            (4096, 99),
+            (65536, 339),
+            (1_048_576, 4179),
         ] {
             assert_eq!(
                 expected,
@@ -665,25 +673,34 @@ mod tests {
         }
     }
 
-    /// The estimate stays at or above the instruction counts measured with
-    /// `clarity-cost-bench` (valid signatures, 80,000 instructions per unit).
+    /// The estimate is at or above the worst case measured with `clarity-cost-bench`
+    /// at every size, up to the 1 MiB message limit.
+    ///
+    /// The counts are for a valid signature under the longest context (255 bytes),
+    /// which is the most expensive case measured. They are raw counts from the
+    /// benchmark run; `BASELINE_OFFSET` moves them onto the baseline this table was
+    /// calibrated on (see the comment on `cost_mldsa65verify`).
     #[test]
     fn cost_mldsa65verify_covers_measured_instructions() {
         const INSTRUCTIONS_PER_UNIT: u64 = 80_000;
+        const BASELINE_OFFSET: u64 = 3_012_293 - 2_915_851;
         for (message_bytes, measured_instructions) in [
-            (1u64, 6_414_164u64),
-            (64, 6_427_281),
-            (256, 6_478_966),
-            (1024, 6_635_897),
-            (4096, 7_278_468),
-            (16384, 9_839_390),
-            (65536, 19_987_629),
+            (1u64, 6_474_618u64),
+            (64, 6_476_890),
+            (256, 6_527_580),
+            (1024, 6_685_004),
+            (4096, 7_327_556),
+            (16384, 9_896_906),
+            (65536, 20_053_653),
+            (262_144, 61_291_635),
+            (1_048_576, 217_315_956),
         ] {
+            let adjusted = measured_instructions + BASELINE_OFFSET;
             let charged =
                 runtime(Costs5::cost_mldsa65verify(message_bytes)) * INSTRUCTIONS_PER_UNIT;
             assert!(
-                charged >= measured_instructions,
-                "{message_bytes}-byte message: charged {charged} < measured {measured_instructions}"
+                charged >= adjusted,
+                "{message_bytes}-byte message: charged {charged} < measured {adjusted}"
             );
         }
     }
