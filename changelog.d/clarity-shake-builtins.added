@@ -1,1 +1,1 @@
-Added the Clarity 6 builtins `shake128` and `shake256`, which compute the FIPS 202 SHAKE extendable-output functions over a buffer and return a `uint`-literal number of bytes (1 to 4096). Runtime costs are not set yet.
+Added the Clarity builtins `shake128` and `shake256`, which compute the FIPS 202 SHAKE extendable-output functions over a buffer and return a `uint`-literal number of bytes (1 to 4096). Draft for the post-quantum SIP: the activating Clarity version and the runtime costs are not final.

@@ -23,11 +23,16 @@
 //! node and platform, and malformed inputs are rejected rather than panicking.
 //!
 //! LIBRARY: RustCrypto `ml-dsa`, the leaning reference from the vetting harness.
-//! It is pure Rust, covers ML-DSA-44/65/87, and is cross-checked in CI against
-//! `fips204` (and the other independent crates) over the NIST ACVP vectors,
-//! differential testing, and malformed-input fuzzing. No ML-DSA implementation is
-//! independently audited yet; that harness is the assurance. See the SIP's
-//! "Library selection and assurance" section.
+//! It is pure Rust, covers ML-DSA-44/65/87, and is cross-checked by that harness
+//! against `fips204` and `libcrux-ml-dsa` over the NIST ACVP vectors,
+//! differential testing, and malformed-input fuzzing.
+//!
+//! ASSURANCE: the `ml-dsa` release pinned in `Cargo.toml` has not been
+//! independently audited, and neither have the two crates it is cross-checked
+//! against. (Other ML-DSA implementations have been; this statement is only
+//! about the candidates assessed for this builtin.) The harness is evidence from
+//! a finite set of vectors and fuzz inputs. It does not replace an audit. See
+//! the SIP's "Library selection and assurance" section.
 //!
 //! DESIGN DECISIONS (to be ratified in the SIP, not settled here):
 //!   * Scheme is ML-DSA-65 (FIPS 204, category 3). Encoded sizes are fixed:
@@ -99,29 +104,58 @@ pub fn mldsa65_verify_bool(
     mldsa65_verify(public_key, message, signature, context).is_ok()
 }
 
+/// Test-only ML-DSA-65 signing, for tests in this crate and in crates that
+/// enable the `testing` feature. Signing is never on the consensus path, so it
+/// is compiled out of production builds.
+#[cfg(any(test, feature = "testing"))]
+pub mod test_util {
+    use ml_dsa::{Keypair, MlDsa65, SigningKey};
+
+    /// An ML-DSA-65 signing key derived deterministically from a 32-byte seed
+    /// (FIPS 204 `ML-DSA.KeyGen_internal`), so test inputs are reproducible
+    /// across runs and platforms.
+    pub struct MlDsa65TestKey(SigningKey<MlDsa65>);
+
+    impl MlDsa65TestKey {
+        pub fn from_seed(seed: &[u8; 32]) -> Self {
+            Self(SigningKey::<MlDsa65>::from_seed(&ml_dsa::B32::from(*seed)))
+        }
+
+        /// The encoded verifying key (`MLDSA65_PUBLIC_KEY_LEN` bytes).
+        pub fn public_key_bytes(&self) -> Vec<u8> {
+            self.0.verifying_key().encode().to_vec()
+        }
+
+        /// Deterministic signature (`rnd` = 0) over `message` under `context`.
+        /// Panics if `context` is longer than 255 bytes.
+        pub fn sign(&self, message: &[u8], context: &[u8]) -> Vec<u8> {
+            self.0
+                .expanded_key()
+                .sign_deterministic(message, context)
+                .expect("ML-DSA-65 signing failed")
+                .encode()
+                .to_vec()
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use ml_dsa::{Keypair, SigningKey};
-
+    use super::test_util::MlDsa65TestKey;
     use super::*;
 
     /// Deterministic signing key from a fixed 32-byte seed, so the test vectors
     /// are reproducible across runs and platforms.
-    fn test_key(seed_byte: u8) -> SigningKey<MlDsa65> {
-        let seed = ml_dsa::B32::from([seed_byte; 32]);
-        SigningKey::<MlDsa65>::from_seed(&seed)
+    fn test_key(seed_byte: u8) -> MlDsa65TestKey {
+        MlDsa65TestKey::from_seed(&[seed_byte; 32])
     }
 
-    fn pk_bytes(sk: &SigningKey<MlDsa65>) -> Vec<u8> {
-        sk.verifying_key().encode().to_vec()
+    fn pk_bytes(sk: &MlDsa65TestKey) -> Vec<u8> {
+        sk.public_key_bytes()
     }
 
-    fn sign(sk: &SigningKey<MlDsa65>, msg: &[u8], ctx: &[u8]) -> Vec<u8> {
-        sk.expanded_key()
-            .sign_deterministic(msg, ctx)
-            .expect("signing failed")
-            .encode()
-            .to_vec()
+    fn sign(sk: &MlDsa65TestKey, msg: &[u8], ctx: &[u8]) -> Vec<u8> {
+        sk.sign(msg, ctx)
     }
 
     #[test]

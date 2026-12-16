@@ -1563,7 +1563,10 @@ const MLDSA65VERIFY_API: SpecialAPI = SpecialAPI {
 category 3). The `signature` is the 3309-byte FIPS 204 encoded signature, `public-key` is the
 1952-byte encoded verification key, and `context` is the FIPS 204 context string (up to 255
 bytes, and often empty). Verification uses the pure FIPS 204 external interface, with no
-pre-hash. The function returns `false` for a signature or public key of the wrong length.",
+pre-hash. The function returns `false` for a signature or public key shorter than its fixed
+length, and for any signature that does not verify. All four arguments are evaluated, in
+order, before the result is decided, so a malformed signature or key does not skip the
+evaluation of a later argument.",
     example: "(ml-dsa-65-verify 0x68656c6c6f
     0x00 ;; TODO(SIP): 3309-byte ML-DSA-65 signature
     0x00 ;; TODO(SIP): 1952-byte ML-DSA-65 public key

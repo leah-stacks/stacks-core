@@ -192,6 +192,17 @@ define_versioned_named_enum_with_max!(NativeFunctions(ClarityVersion) {
     AllowanceWithPox("with-pox", ClarityVersion::Clarity6, None),
     AllowanceAll("with-all-assets-unsafe", ClarityVersion::Clarity4, None),
     Secp256r1Verify("secp256r1-verify", ClarityVersion::Clarity4, None),
+    // DO NOT RELEASE: provisional activation for the three entries below.
+    // `Clarity6` is a placeholder for the Clarity version the post-quantum SIP
+    // will introduce. Clarity 6 is already live, so registering the names here
+    // changes name resolution for existing Clarity 6 and 7 contracts: one that
+    // contains `(define-constant shake128 u1)` deploys today and fails to
+    // initialize with these entries in place. Their unset (`NotImplemented`)
+    // runtime costs do not prevent that; they only make a call fail at runtime.
+    // `test_pq_builtins_version_boundary` pins the current boundary. Before
+    // this can ship, move the entries to the new version, move that test's
+    // constant with them, add before/at/after-activation tests, and remove
+    // this marker.
     MlDsa65Verify("ml-dsa-65-verify", ClarityVersion::Clarity6, None),
     Shake128("shake128", ClarityVersion::Clarity6, None),
     Shake256("shake256", ClarityVersion::Clarity6, None),
@@ -581,7 +592,12 @@ pub fn lookup_reserved_functions(
             Secp256r1Verify => {
                 Special("native_secp256r1-verify", &crypto::special_secp256r1_verify)
             }
-            MlDsa65Verify => Special("native_ml-dsa-65-verify", &crypto::special_mldsa65_verify),
+            MlDsa65Verify => Native205(
+                "native_ml-dsa-65-verify",
+                NativeHandle::MoreArg(&crypto::native_mldsa65_verify),
+                ClarityCostFunction::MlDsa65verify,
+                &crypto::cost_input_mldsa65_verify,
+            ),
             Shake128 => Special("native_shake128", &crypto::special_shake128),
             Shake256 => Special("native_shake256", &crypto::special_shake256),
             VerifyMerkleProof => Native205(

@@ -7,8 +7,13 @@ publish = false
 [dependencies]
 # libcrux (the crate the scaffold currently pins)
 libcrux-ml-dsa = { version = "=0.0.12", default-features = false, features = ["mldsa44", "mldsa65", "mldsa87", "std"] }
-# RustCrypto (leaning reference)
-ml-dsa = "0.1.1"
+# RustCrypto (leaning reference). Same exact release and feature set as the
+# node's own dependency in stacks-common/Cargo.toml; the PQ vetting workflow
+# fails if the two lockfiles resolve a different ml-dsa dependency closure.
+ml-dsa = { version = "=0.1.2", default-features = false, features = ["alloc"] }
+# The verifier stacks-core ships: the wrapper behind `ml-dsa-65-verify`, built
+# from this repository so the harness exercises production code.
+stacks-common = { path = "../../../stacks-common", default-features = false }
 # IntegrityChain (independent second implementation)
 fips204 = "0.5"
 # vector parsing

@@ -1776,6 +1776,128 @@ fn test_shake() {
     }
 }
 
+/// A `0x…` buffer literal of `len` zero bytes.
+fn zero_buff_literal(len: usize) -> String {
+    format!("0x{}", "00".repeat(len))
+}
+
+#[test]
+fn test_ml_dsa_65_verify() {
+    let msg = "0x616263";
+    let sig = zero_buff_literal(3309);
+    let pk = zero_buff_literal(1952);
+
+    let good = [
+        format!("(ml-dsa-65-verify {msg} {sig} {pk} 0x)"),
+        // maximum-length context
+        format!(
+            "(ml-dsa-65-verify {msg} {sig} {pk} {})",
+            zero_buff_literal(255)
+        ),
+        // `(buff N)` admits shorter buffers; such a call returns `false` at runtime
+        "(ml-dsa-65-verify 0x 0x 0x 0x)".to_string(),
+        // arguments can be arbitrary buffer-typed expressions
+        format!("(ml-dsa-65-verify (sha256 0x00) {sig} (unwrap-panic (some {pk})) 0x)"),
+    ];
+    for good_test in good.iter() {
+        assert_eq!(
+            "bool",
+            &format!("{}", type_check_helper(good_test).unwrap()),
+            "{good_test}"
+        );
+    }
+
+    let buff =
+        |len: u32| TypeSignature::SequenceType(BufferType(BufferLength::try_from(len).unwrap()));
+    let bad = [
+        // signature one byte over (buff 3309)
+        (
+            format!(
+                "(ml-dsa-65-verify {msg} {} {pk} 0x)",
+                zero_buff_literal(3310)
+            ),
+            StaticCheckErrorKind::TypeError(Box::new(buff(3309)), Box::new(buff(3310))),
+        ),
+        // public key one byte over (buff 1952)
+        (
+            format!(
+                "(ml-dsa-65-verify {msg} {sig} {} 0x)",
+                zero_buff_literal(1953)
+            ),
+            StaticCheckErrorKind::TypeError(Box::new(buff(1952)), Box::new(buff(1953))),
+        ),
+        // context one byte over (buff 255)
+        (
+            format!(
+                "(ml-dsa-65-verify {msg} {sig} {pk} {})",
+                zero_buff_literal(256)
+            ),
+            StaticCheckErrorKind::TypeError(Box::new(buff(255)), Box::new(buff(256))),
+        ),
+        // message must be a buffer
+        (
+            format!("(ml-dsa-65-verify u1 {sig} {pk} 0x)"),
+            StaticCheckErrorKind::TypeError(
+                Box::new(TypeSignature::BUFFER_MAX),
+                Box::new(TypeSignature::UIntType),
+            ),
+        ),
+        // the context argument is required
+        (
+            format!("(ml-dsa-65-verify {msg} {sig} {pk})"),
+            StaticCheckErrorKind::IncorrectArgumentCount(4, 3),
+        ),
+        (
+            format!("(ml-dsa-65-verify {msg} {sig} {pk} 0x 0x)"),
+            StaticCheckErrorKind::IncorrectArgumentCount(4, 5),
+        ),
+    ];
+    for (bad_test, expected) in bad.iter() {
+        assert_eq!(
+            *expected,
+            *type_check_helper(bad_test).unwrap_err().err,
+            "{}…",
+            &bad_test[..40]
+        );
+    }
+}
+
+/// The post-quantum builtins type-check from one Clarity version and not before.
+///
+/// `FIRST_VERSION` is provisional (see the `DO NOT RELEASE` note on these
+/// entries in `NativeFunctions`). When the SIP assigns the real version, this
+/// constant moves with it. The matching runtime check, including the point at
+/// which the names become reserved, is
+/// `vm::tests::crypto::test_pq_builtins_version_boundary`.
+#[test]
+fn test_pq_builtins_version_boundary() {
+    const FIRST_VERSION: ClarityVersion = ClarityVersion::Clarity6;
+
+    let calls = [
+        (
+            "ml-dsa-65-verify",
+            format!(
+                "(ml-dsa-65-verify 0x00 {} {} 0x)",
+                zero_buff_literal(3309),
+                zero_buff_literal(1952)
+            ),
+        ),
+        ("shake128", "(shake128 0x00 u32)".to_string()),
+        ("shake256", "(shake256 0x00 u32)".to_string()),
+    ];
+
+    for version in ClarityVersion::ALL.iter().copied() {
+        let available = version >= FIRST_VERSION;
+        for (name, call) in calls.iter() {
+            assert_eq!(
+                available,
+                type_check_helper_version(call, version, StacksEpochId::latest()).is_ok(),
+                "{name} call at {version}"
+            );
+        }
+    }
+}
+
 #[test]
 fn test_buff_as_max_len() {
     let tests = [

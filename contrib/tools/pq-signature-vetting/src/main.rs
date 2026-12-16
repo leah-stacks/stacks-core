@@ -1,14 +1,37 @@
+// Copyright (C) 2026 Stacks Open Internet Foundation
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
 //! Vetting harness for the Rust post-quantum signature verifier crates.
 //!
 //! Covers ML-DSA (FIPS 204), the scheme in the Clarity `ml-dsa-*-verify` SIP:
-//! RustCrypto `ml-dsa`, IntegrityChain `fips204` and Cryspen `libcrux-ml-dsa`.
+//! RustCrypto `ml-dsa`, IntegrityChain `fips204` and Cryspen `libcrux-ml-dsa`,
+//! plus the verifier stacks-core actually ships: the `stacks-common` wrapper
+//! behind the `ml-dsa-65-verify` builtin, linked from this repository by path.
 //!
-//! It runs the candidate crates against:
+//! It runs the verifiers against:
 //!   1. the official NIST ACVP sigVer known-answer vectors (conformance),
-//!   2. each other, vector by vector (differential testing),
-//!   3. malformed inputs (must reject, never panic).
+//!   2. the Wycheproof ML-DSA verification vectors, which target known
+//!      implementation bug classes (hint encoding, norm bounds, boundary cases),
+//!   3. each other, vector by vector (differential testing),
+//!   4. malformed inputs (must reject, never panic),
+//!   5. freshly generated keys and signatures (randomized differential).
 //!
-//! Only the pure / external interface groups are used, which is what the SIP targets.
+//! Only the pure / external interface is used, which is what the SIP targets.
+//!
+//! This is evidence from a finite set of inputs. It is not an audit and does
+//! not replace one.
 
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -19,7 +42,12 @@ type VerifyFn = fn(&str, &[u8], &[u8], &[u8], &[u8]) -> bool;
 // ========================= ML-DSA (FIPS 204) =========================
 
 // ---- RustCrypto ml-dsa ----
-fn rustcrypto_verify<P: ml_dsa::MlDsaParams>(pk: &[u8], msg: &[u8], ctx: &[u8], sig: &[u8]) -> bool {
+fn rustcrypto_verify<P: ml_dsa::MlDsaParams>(
+    pk: &[u8],
+    msg: &[u8],
+    ctx: &[u8],
+    sig: &[u8],
+) -> bool {
     use ml_dsa::{EncodedSignature, EncodedVerifyingKey, Signature, VerifyingKey};
     let evk = match EncodedVerifyingKey::<P>::try_from(pk) {
         Ok(e) => e,
@@ -93,29 +121,210 @@ fn libcrux_verify(param: &str, pk: &[u8], msg: &[u8], ctx: &[u8], sig: &[u8]) ->
         }};
     }
     match param {
-        "ML-DSA-44" => go!(ml_dsa_44, MLDSA44VerificationKey, MLDSA44Signature, 1312, 2420),
-        "ML-DSA-65" => go!(ml_dsa_65, MLDSA65VerificationKey, MLDSA65Signature, 1952, 3309),
-        "ML-DSA-87" => go!(ml_dsa_87, MLDSA87VerificationKey, MLDSA87Signature, 2592, 4627),
+        "ML-DSA-44" => go!(
+            ml_dsa_44,
+            MLDSA44VerificationKey,
+            MLDSA44Signature,
+            1312,
+            2420
+        ),
+        "ML-DSA-65" => go!(
+            ml_dsa_65,
+            MLDSA65VerificationKey,
+            MLDSA65Signature,
+            1952,
+            3309
+        ),
+        "ML-DSA-87" => go!(
+            ml_dsa_87,
+            MLDSA87VerificationKey,
+            MLDSA87Signature,
+            2592,
+            4627
+        ),
+        _ => false,
+    }
+}
+
+// ---- stacks-common (the verifier stacks-core ships) ----
+/// The production wrapper behind the Clarity `ml-dsa-65-verify` builtin. It is
+/// the same source file the node compiles, so a change to the wrapper or to its
+/// pinned `ml-dsa` release is exercised here and not only an adapter that
+/// resembles it.
+fn shipped_verify(param: &str, pk: &[u8], msg: &[u8], ctx: &[u8], sig: &[u8]) -> bool {
+    match param {
+        "ML-DSA-65" => stacks_common::util::mldsa::mldsa65_verify_bool(pk, msg, sig, ctx),
         _ => false,
     }
 }
 
 // ============================= harness =============================
 
-/// Run conformance + differential over the pure/external vectors in `path`, limited
-/// to `params`, across `verifiers`, then fuzz malformed input. Returns true if clean.
-fn run(title: &str, path: &str, params: &[&str], verifiers: &[(&str, VerifyFn)]) -> bool {
-    let data: Value =
-        serde_json::from_reader(std::fs::File::open(path).expect("open vectors")).expect("parse");
-    let groups = data["testGroups"].as_array().expect("testGroups");
-    let n = verifiers.len();
+/// One verifier under test and the parameter sets it implements.
+struct Verifier {
+    name: &'static str,
+    verify: VerifyFn,
+    params: &'static [&'static str],
+}
 
-    let mut conf_ok = vec![0usize; n];
-    let mut conf_tot = vec![0usize; n];
-    let mut per_set: BTreeMap<String, usize> = Default::default();
-    let mut mismatches: Vec<String> = vec![];
-    let mut disagreements: Vec<String> = vec![];
-    let mut base_valid: Option<(String, Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>)> = None;
+impl Verifier {
+    fn supports(&self, param: &str) -> bool {
+        self.params.contains(&param)
+    }
+}
+
+const ALL_PARAMS: &[&str] = &["ML-DSA-44", "ML-DSA-65", "ML-DSA-87"];
+
+/// `(param_set, pk, message, context, signature)`
+type Case = (String, Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>);
+
+/// Conformance and differential bookkeeping shared by the fixed-vector corpora.
+struct Tally {
+    conf_ok: Vec<usize>,
+    conf_tot: Vec<usize>,
+    per_set: BTreeMap<String, usize>,
+    mismatches: Vec<String>,
+    disagreements: Vec<String>,
+    /// First valid vector seen for each parameter set, used as the fuzz base.
+    base_valid: BTreeMap<String, Case>,
+}
+
+impl Tally {
+    fn new(verifiers: &[Verifier]) -> Self {
+        Tally {
+            conf_ok: vec![0; verifiers.len()],
+            conf_tot: vec![0; verifiers.len()],
+            per_set: Default::default(),
+            mismatches: vec![],
+            disagreements: vec![],
+            base_valid: Default::default(),
+        }
+    }
+
+    /// Run one vector through every verifier that implements `param`.
+    #[allow(clippy::too_many_arguments)]
+    fn record(
+        &mut self,
+        verifiers: &[Verifier],
+        param: &str,
+        id: &str,
+        expected: bool,
+        pk: &[u8],
+        msg: &[u8],
+        ctx: &[u8],
+        sig: &[u8],
+    ) {
+        *self.per_set.entry(param.to_string()).or_default() += 1;
+
+        let results: Vec<(usize, bool)> = verifiers
+            .iter()
+            .enumerate()
+            .filter(|(_, v)| v.supports(param))
+            .map(|(i, v)| (i, (v.verify)(param, pk, msg, ctx, sig)))
+            .collect();
+
+        for &(i, got) in &results {
+            self.conf_tot[i] += 1;
+            if got == expected {
+                self.conf_ok[i] += 1;
+            } else {
+                self.mismatches.push(format!(
+                    "{} {}: {} returned {}, expected {}",
+                    param, id, verifiers[i].name, got, expected
+                ));
+            }
+        }
+        if !results.windows(2).all(|w| w[0].1 == w[1].1) {
+            let detail: Vec<String> = results
+                .iter()
+                .map(|&(i, r)| format!("{}={}", verifiers[i].name, r))
+                .collect();
+            self.disagreements.push(format!(
+                "{} {}: {} (expected {})",
+                param,
+                id,
+                detail.join(" "),
+                expected
+            ));
+        }
+        if expected && !self.base_valid.contains_key(param) {
+            self.base_valid.insert(
+                param.to_string(),
+                (
+                    param.to_string(),
+                    pk.to_vec(),
+                    msg.to_vec(),
+                    ctx.to_vec(),
+                    sig.to_vec(),
+                ),
+            );
+        }
+    }
+
+    /// Print the conformance and differential results. Returns true if clean.
+    fn report(&self, title: &str, expected_by: &str, verifiers: &[Verifier]) -> bool {
+        println!("=== {} ===", title);
+        print!("vectors per parameter set:");
+        for (k, v) in &self.per_set {
+            print!("  {}={}", k, v);
+        }
+        println!("\n");
+        println!(
+            "Conformance (returns the {}-expected accept/reject):",
+            expected_by
+        );
+        for (i, v) in verifiers.iter().enumerate() {
+            println!("  {:28}  {}/{}", v.name, self.conf_ok[i], self.conf_tot[i]);
+        }
+        let conf_clean = self.mismatches.is_empty();
+        if conf_clean {
+            println!("  -> no conformance mismatches");
+        } else {
+            println!("  -> MISMATCHES:");
+            for m in &self.mismatches {
+                println!("     {}", m);
+            }
+        }
+
+        println!(
+            "\nDifferential (every verifier that implements the set agrees, vector by vector):"
+        );
+        let diff_clean = self.disagreements.is_empty();
+        if diff_clean {
+            println!("  -> all agree on every vector");
+        } else {
+            println!("  -> DISAGREEMENTS:");
+            for d in &self.disagreements {
+                println!("     {}", d);
+            }
+        }
+
+        // A corpus that silently yields no vectors (moved file, changed schema)
+        // must not read as a pass.
+        let nonempty = self.per_set.values().sum::<usize>() > 0;
+        if !nonempty {
+            println!("  -> NO VECTORS WERE RUN");
+        }
+        conf_clean && diff_clean && nonempty
+    }
+}
+
+fn load(path: &str) -> Value {
+    let file = std::fs::File::open(path).unwrap_or_else(|e| panic!("open {}: {}", path, e));
+    serde_json::from_reader(file).unwrap_or_else(|e| panic!("parse {}: {}", path, e))
+}
+
+fn hex_field(v: &Value, key: &str) -> Vec<u8> {
+    hex::decode(v[key].as_str().unwrap_or(""))
+        .unwrap_or_else(|e| panic!("bad hex in {}: {}", key, e))
+}
+
+/// NIST ACVP sigVer: conformance + differential over the pure/external groups in
+/// `path`, then fuzz malformed input for each parameter set. Returns true if clean.
+fn run_acvp(title: &str, path: &str, verifiers: &[Verifier]) -> bool {
+    let data = load(path);
+    let groups = data["testGroups"].as_array().expect("testGroups");
+    let mut tally = Tally::new(verifiers);
 
     for g in groups {
         if g["signatureInterface"].as_str() != Some("external")
@@ -124,94 +333,84 @@ fn run(title: &str, path: &str, params: &[&str], verifiers: &[(&str, VerifyFn)])
             continue;
         }
         let param = g["parameterSet"].as_str().unwrap().to_string();
-        if !params.contains(&param.as_str()) {
+        if !ALL_PARAMS.contains(&param.as_str()) {
             continue;
         }
         for t in g["tests"].as_array().unwrap() {
-            let tc = t["tcId"].as_u64().unwrap();
-            let expected = t["testPassed"].as_bool().unwrap();
-            let pk = hex::decode(t["pk"].as_str().unwrap()).unwrap();
-            let msg = hex::decode(t["message"].as_str().unwrap()).unwrap();
-            let ctx = hex::decode(t["context"].as_str().unwrap_or("")).unwrap_or_default();
-            let sig = hex::decode(t["signature"].as_str().unwrap()).unwrap();
-            let reason = t["reason"].as_str().unwrap_or("");
-            *per_set.entry(param.clone()).or_default() += 1;
+            let id = format!(
+                "tc{} ({})",
+                t["tcId"].as_u64().unwrap(),
+                t["reason"].as_str().unwrap_or("")
+            );
+            tally.record(
+                verifiers,
+                &param,
+                &id,
+                t["testPassed"].as_bool().unwrap(),
+                &hex_field(t, "pk"),
+                &hex_field(t, "message"),
+                &hex_field(t, "context"),
+                &hex_field(t, "signature"),
+            );
+        }
+    }
 
-            let results: Vec<bool> = verifiers
-                .iter()
-                .map(|(_, f)| f(&param, &pk, &msg, &ctx, &sig))
-                .collect();
-            for i in 0..n {
-                conf_tot[i] += 1;
-                if results[i] == expected {
-                    conf_ok[i] += 1;
-                } else {
-                    mismatches.push(format!(
-                        "{} tc{} ({}): {} returned {}, expected {}",
-                        param, tc, reason, verifiers[i].0, results[i], expected
-                    ));
-                }
-            }
-            if !results.windows(2).all(|w| w[0] == w[1]) {
-                let detail: Vec<String> = verifiers
-                    .iter()
-                    .zip(&results)
-                    .map(|((name, _), r)| format!("{}={}", name, r))
-                    .collect();
-                disagreements.push(format!(
-                    "{} tc{}: {} (expected {})",
+    let fixed_clean = tally.report(title, "NIST", verifiers);
+    let mut fuzz_clean = true;
+    for param in ALL_PARAMS {
+        let base = tally
+            .base_valid
+            .get(*param)
+            .unwrap_or_else(|| panic!("no valid base vector for {}", param));
+        fuzz_clean &= fuzz(verifiers, base);
+    }
+    fixed_clean && fuzz_clean
+}
+
+/// Wycheproof `MlDsaVerify` files: one file per parameter set, the public key on
+/// the test group, an optional `ctx` per test. `result` is `valid` or `invalid`.
+fn run_wycheproof(title: &str, files: &[(&str, &str)], verifiers: &[Verifier]) -> bool {
+    let mut tally = Tally::new(verifiers);
+    for (param, path) in files {
+        let data = load(path);
+        assert_eq!(
+            data["algorithm"].as_str(),
+            Some(*param),
+            "{} is not a {} file",
+            path,
+            param
+        );
+        for g in data["testGroups"].as_array().expect("testGroups") {
+            let pk = hex_field(g, "publicKey");
+            for t in g["tests"].as_array().unwrap() {
+                let expected = match t["result"].as_str().unwrap() {
+                    "valid" => true,
+                    "invalid" => false,
+                    other => panic!("unhandled Wycheproof result {:?} in {}", other, path),
+                };
+                let id = format!(
+                    "tc{} ({})",
+                    t["tcId"].as_u64().unwrap(),
+                    t["comment"].as_str().unwrap_or("")
+                );
+                tally.record(
+                    verifiers,
                     param,
-                    tc,
-                    detail.join(" "),
-                    expected
-                ));
+                    &id,
+                    expected,
+                    &pk,
+                    &hex_field(t, "msg"),
+                    &hex_field(t, "ctx"),
+                    &hex_field(t, "sig"),
+                );
             }
-            if expected && base_valid.is_none() {
-                base_valid = Some((param.clone(), pk, msg, ctx, sig));
-            }
         }
     }
-
-    println!("=== {} ===", title);
-    print!("vectors per parameter set:");
-    for (k, v) in &per_set {
-        print!("  {}={}", k, v);
-    }
-    println!("\n");
-    println!("Conformance (returns the NIST-expected accept/reject):");
-    for i in 0..n {
-        println!("  {:22}  {}/{}", verifiers[i].0, conf_ok[i], conf_tot[i]);
-    }
-    let conf_clean = mismatches.is_empty();
-    if conf_clean {
-        println!("  -> no conformance mismatches");
-    } else {
-        println!("  -> MISMATCHES:");
-        for m in &mismatches {
-            println!("     {}", m);
-        }
-    }
-
-    println!(
-        "\nDifferential (all {} crates agree, vector by vector):",
-        n
-    );
-    let diff_clean = disagreements.is_empty();
-    if diff_clean {
-        println!("  -> all {} agree on every vector", n);
-    } else {
-        println!("  -> DISAGREEMENTS:");
-        for d in &disagreements {
-            println!("     {}", d);
-        }
-    }
-
-    let fuzz_clean = fuzz(verifiers, base_valid.as_ref().expect("a valid base vector"));
-    conf_clean && diff_clean && fuzz_clean
+    tally.report(title, "Wycheproof", verifiers)
 }
 
 /// Throw malformed pk/sig at every verifier: all must reject, none may panic.
-fn fuzz(verifiers: &[(&str, VerifyFn)], base: &(String, Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>)) -> bool {
+fn fuzz(verifiers: &[Verifier], base: &Case) -> bool {
     use std::panic::{catch_unwind, AssertUnwindSafe};
     let (param, pk, msg, ctx, sig) = base;
 
@@ -236,28 +435,31 @@ fn fuzz(verifiers: &[(&str, VerifyFn)], base: &(String, Vec<u8>, Vec<u8>, Vec<u8
         "\n=== Malformed-input fuzz on {} (must reject, never panic) ===",
         param
     );
+    let active: Vec<&Verifier> = verifiers.iter().filter(|v| v.supports(param)).collect();
     let mut panics = 0;
     let mut false_accepts = 0;
     for (name, bad_pk, bad_sig) in &cases {
-        for (name_c, f) in verifiers {
-            let r = catch_unwind(AssertUnwindSafe(|| f(param, bad_pk, msg, ctx, bad_sig)));
+        for v in &active {
+            let r = catch_unwind(AssertUnwindSafe(|| {
+                (v.verify)(param, bad_pk, msg, ctx, bad_sig)
+            }));
             match r {
                 Ok(true) => {
                     false_accepts += 1;
-                    println!("  !! {} ACCEPTED malformed input: {}", name_c, name);
+                    println!("  !! {} ACCEPTED malformed input: {}", v.name, name);
                 }
                 Ok(false) => {}
                 Err(_) => {
                     panics += 1;
-                    println!("  !! {} PANICKED on: {}", name_c, name);
+                    println!("  !! {} PANICKED on: {}", v.name, name);
                 }
             }
         }
     }
     println!(
-        "  {} malformed cases x {} crates: {} panics, {} false accepts",
+        "  {} malformed cases x {} verifiers: {} panics, {} false accepts",
         cases.len(),
-        verifiers.len(),
+        active.len(),
         panics,
         false_accepts
     );
@@ -269,11 +471,11 @@ fn fuzz(verifiers: &[(&str, VerifyFn)], base: &(String, Vec<u8>, Vec<u8>, Vec<u8
 }
 
 // ===================== randomized differential =====================
-// The fixed NIST vectors have ground truth, so the third oracle adds little there.
-// Its value is on inputs NIST does not cover: generate fresh keypairs, sign random
-// messages under random contexts, and require every crate to accept the valid
-// signature and reject a one-bit-tampered one. Keypairs/signatures come from fips204;
-// the assurance is that the *other*, independent crates agree.
+// The fixed vectors have ground truth, so extra oracles add little there. The
+// value here is on inputs the corpora do not cover: generate fresh keypairs, sign
+// random messages under random contexts, and require every verifier to accept the
+// valid signature and reject a one-bit-tampered one. Keypairs/signatures come from
+// fips204; the evidence is that the *other*, independent verifiers agree.
 
 /// Tiny deterministic PRNG so the message/context/tamper choices are reproducible.
 /// (Keypairs still come from the crates' own OS-backed keygen.)
@@ -325,13 +527,14 @@ fn ks_ml87(m: &[u8], c: &[u8]) -> (Vec<u8>, Vec<u8>) {
 fn randomized(
     title: &str,
     cases: &[(&str, KeygenSign)],
-    verifiers: &[(&str, VerifyFn)],
+    verifiers: &[Verifier],
     iters: usize,
 ) -> bool {
     let mut rng = XorShift::new(0xA5A5_1234_DEAD_BEEF);
     let n = verifiers.len();
     let mut valid_ok = vec![0usize; n];
     let mut tamper_rej = vec![0usize; n];
+    let mut tried = vec![0usize; n];
     let mut total = 0usize;
     let mut problems: Vec<String> = vec![];
 
@@ -344,20 +547,25 @@ fn randomized(
             let (pk, sig) = ks(&msg, &ctx);
             total += 1;
 
-            for (i, (name, f)) in verifiers.iter().enumerate() {
-                if f(param, &pk, &msg, &ctx, &sig) {
-                    valid_ok[i] += 1;
-                } else {
-                    problems.push(format!("{}: {} REJECTED a valid signature", param, name));
-                }
-            }
-
             let mut bad = sig.clone();
             let bit = rng.range(bad.len() * 8);
             bad[bit / 8] ^= 1 << (bit % 8);
-            for (i, (name, f)) in verifiers.iter().enumerate() {
-                if f(param, &pk, &msg, &ctx, &bad) {
-                    problems.push(format!("{}: {} ACCEPTED a tampered signature", param, name));
+
+            for (i, v) in verifiers.iter().enumerate() {
+                if !v.supports(param) {
+                    continue;
+                }
+                tried[i] += 1;
+                if (v.verify)(param, &pk, &msg, &ctx, &sig) {
+                    valid_ok[i] += 1;
+                } else {
+                    problems.push(format!("{}: {} REJECTED a valid signature", param, v.name));
+                }
+                if (v.verify)(param, &pk, &msg, &ctx, &bad) {
+                    problems.push(format!(
+                        "{}: {} ACCEPTED a tampered signature",
+                        param, v.name
+                    ));
                 } else {
                     tamper_rej[i] += 1;
                 }
@@ -370,14 +578,16 @@ fn randomized(
         "{} random (keypair, message, context) triples ({} per parameter set)",
         total, iters
     );
-    for i in 0..n {
+    for (i, v) in verifiers.iter().enumerate() {
         println!(
-            "  {:22}  valid accepted {}/{}   tampered rejected {}/{}",
-            verifiers[i].0, valid_ok[i], total, tamper_rej[i], total
+            "  {:28}  valid accepted {}/{}   tampered rejected {}/{}",
+            v.name, valid_ok[i], tried[i], tamper_rej[i], tried[i]
         );
     }
     if problems.is_empty() {
-        println!("  -> every crate accepted each valid signature and rejected each tampered one");
+        println!(
+            "  -> every verifier accepted each valid signature and rejected each tampered one"
+        );
         true
     } else {
         println!("  -> PROBLEMS:");
@@ -389,34 +599,68 @@ fn randomized(
 }
 
 fn main() {
-    let ml_dsa: &[(&str, VerifyFn)] = &[
-        ("RustCrypto ml-dsa", rc_verify),
-        ("fips204", fips_verify),
-        ("libcrux-ml-dsa", libcrux_verify),
+    let verifiers: &[Verifier] = &[
+        Verifier {
+            name: "RustCrypto ml-dsa",
+            verify: rc_verify,
+            params: ALL_PARAMS,
+        },
+        Verifier {
+            name: "fips204",
+            verify: fips_verify,
+            params: ALL_PARAMS,
+        },
+        Verifier {
+            name: "libcrux-ml-dsa",
+            verify: libcrux_verify,
+            params: ALL_PARAMS,
+        },
+        Verifier {
+            name: "stacks-common (shipped)",
+            verify: shipped_verify,
+            params: &["ML-DSA-65"],
+        },
     ];
-    let ml_ok = run(
+
+    let acvp_ok = run_acvp(
         "NIST ACVP ML-DSA sigVer, pure/external interface",
         "vectors/ml-dsa-sigver.json",
-        &["ML-DSA-44", "ML-DSA-65", "ML-DSA-87"],
-        ml_dsa,
+        verifiers,
     );
 
     println!("\n{}\n", "-".repeat(64));
 
-    let ml_rand = randomized(
+    let wycheproof_ok = run_wycheproof(
+        "Wycheproof ML-DSA verify",
+        &[
+            ("ML-DSA-44", "vectors/wycheproof-mldsa-44-verify.json"),
+            ("ML-DSA-65", "vectors/wycheproof-mldsa-65-verify.json"),
+            ("ML-DSA-87", "vectors/wycheproof-mldsa-87-verify.json"),
+        ],
+        verifiers,
+    );
+
+    println!("\n{}\n", "-".repeat(64));
+
+    let random_ok = randomized(
         "Randomized differential: ML-DSA (signer: fips204)",
         &[
             ("ML-DSA-44", ks_ml44),
             ("ML-DSA-65", ks_ml65),
             ("ML-DSA-87", ks_ml87),
         ],
-        ml_dsa,
+        verifiers,
         12,
     );
 
     println!("\n{}", "=".repeat(64));
-    let all_ok = ml_ok && ml_rand;
-    println!("ML-DSA  fixed:{} random:{}", yn(ml_ok), yn(ml_rand));
+    let all_ok = acvp_ok && wycheproof_ok && random_ok;
+    println!(
+        "ML-DSA  acvp:{} wycheproof:{} random:{}",
+        yn(acvp_ok),
+        yn(wycheproof_ok),
+        yn(random_ok)
+    );
     if !all_ok {
         std::process::exit(1);
     }

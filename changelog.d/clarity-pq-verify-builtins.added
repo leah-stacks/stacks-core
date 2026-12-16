@@ -1,0 +1,1 @@
+Added the Clarity builtin `ml-dsa-65-verify`, which verifies an ML-DSA-65 (FIPS 204) signature over a message with a context string. Draft for the post-quantum SIP: the activating Clarity version and the runtime cost are not final.

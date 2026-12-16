@@ -20,6 +20,8 @@ use stacks_common::types::chainstate::{StacksPrivateKey, StacksPublicKey};
 use stacks_common::types::{PrivateKey, PublicKey, StacksEpochId};
 use stacks_common::util::ed25519::{self, Ed25519PrivateKey, Ed25519PublicKey, MessageSignature};
 use stacks_common::util::hash::{Sha256Sum, hex_bytes, to_hex};
+use stacks_common::util::mldsa::test_util::MlDsa65TestKey;
+use stacks_common::util::mldsa::{MLDSA65_PUBLIC_KEY_LEN, MLDSA65_SIGNATURE_LEN};
 use stacks_common::util::secp256k1::{
     MessageSignature as Secp256k1Signature, Secp256k1PrivateKey, Secp256k1PublicKey,
 };
@@ -1979,6 +1981,522 @@ fn pq_verify_nist_acvp_vectors() {
             v["tcId"],
             expected
         );
+    }
+}
+
+/// Wycheproof ML-DSA-65 vectors for the bug classes that verifiers have
+/// actually shipped: non-canonical hint encodings (reversed, repeated, too
+/// many, non-zero padding, out-of-range limits) and the `UseHint`/`Decompose`
+/// boundary values. Each runs through the Clarity builtin. The full Wycheproof
+/// file runs in `contrib/tools/pq-signature-vetting`.
+#[test]
+fn pq_verify_wycheproof_hint_and_boundary_vectors() {
+    let raw = include_str!("mldsa65_wycheproof_vectors.json");
+    let fixture: serde_json::Value =
+        serde_json::from_str(raw).expect("failed to parse mldsa65_wycheproof_vectors.json");
+
+    let mut run = 0;
+    for group in fixture["groups"].as_array().expect("groups") {
+        let public_key = group["publicKey"].as_str().unwrap();
+        for t in group["tests"].as_array().expect("tests") {
+            let expected = match t["result"].as_str().unwrap() {
+                "valid" => true,
+                "invalid" => false,
+                other => panic!("unhandled Wycheproof result {other:?}"),
+            };
+            let program = format!(
+                "(ml-dsa-65-verify 0x{} 0x{} 0x{} 0x{})",
+                t["msg"].as_str().unwrap(),
+                t["sig"].as_str().unwrap(),
+                public_key,
+                t["ctx"].as_str().unwrap(),
+            );
+            assert_eq!(
+                Value::Bool(expected),
+                execute_latest(&program),
+                "tc{} ({})",
+                t["tcId"],
+                t["comment"].as_str().unwrap()
+            );
+            run += 1;
+        }
+    }
+    assert_eq!(28, run, "fixture should hold 28 vectors");
+}
+
+/// Runs `program` at the latest Clarity version and epoch and returns its value.
+fn execute_latest(program: &str) -> Value {
+    execute_with_parameters(
+        program,
+        ClarityVersion::latest(),
+        StacksEpochId::latest(),
+        false,
+    )
+    .expect("execution should succeed")
+    .expect("should return a value")
+}
+
+fn mldsa65_program(message: &[u8], signature: &[u8], public_key: &[u8], context: &[u8]) -> String {
+    format!(
+        "(ml-dsa-65-verify {} {} {} {})",
+        buff_literal(message),
+        buff_literal(signature),
+        buff_literal(public_key),
+        buff_literal(context)
+    )
+}
+
+/// A fixed key, message and context with a valid signature, for the unit tests.
+fn mldsa65_vectors() -> (Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>) {
+    let key = MlDsa65TestKey::from_seed(&[7u8; 32]);
+    let message = b"stacks post-quantum".to_vec();
+    let context = b"ctx".to_vec();
+    let signature = key.sign(&message, &context);
+    (message, signature, key.public_key_bytes(), context)
+}
+
+#[test]
+fn test_mldsa65_verify_valid_signature_returns_true() {
+    let key = MlDsa65TestKey::from_seed(&[7u8; 32]);
+    let public_key = key.public_key_bytes();
+    assert_eq!(MLDSA65_PUBLIC_KEY_LEN, public_key.len());
+
+    let cases: [(Vec<u8>, Vec<u8>); 5] = [
+        (b"stacks post-quantum".to_vec(), vec![]),
+        (b"stacks post-quantum".to_vec(), b"ctx".to_vec()),
+        // longest context FIPS 204 allows
+        (b"stacks post-quantum".to_vec(), vec![0x5a; 255]),
+        // empty message
+        (vec![], vec![]),
+        // message spanning several SHAKE256 blocks
+        (vec![0xab; 4096], b"ctx".to_vec()),
+    ];
+    for (message, context) in cases.iter() {
+        let signature = key.sign(message, context);
+        assert_eq!(MLDSA65_SIGNATURE_LEN, signature.len());
+        assert_eq!(
+            Value::Bool(true),
+            execute_latest(&mldsa65_program(message, &signature, &public_key, context)),
+            "message len {}, context len {}",
+            message.len(),
+            context.len()
+        );
+    }
+}
+
+#[test]
+fn test_mldsa65_verify_wrong_message_key_or_context_returns_false() {
+    let (message, signature, public_key, context) = mldsa65_vectors();
+    let other_key = MlDsa65TestKey::from_seed(&[8u8; 32]).public_key_bytes();
+
+    let cases = [
+        (
+            "wrong message",
+            mldsa65_program(b"stacks post-quantuM", &signature, &public_key, &context),
+        ),
+        (
+            "wrong key",
+            mldsa65_program(&message, &signature, &other_key, &context),
+        ),
+        (
+            "wrong context",
+            mldsa65_program(&message, &signature, &public_key, b"ctX"),
+        ),
+        (
+            "context dropped",
+            mldsa65_program(&message, &signature, &public_key, b""),
+        ),
+        // The context is length-prefixed inside the signed bytes, so moving a
+        // byte from the message into the context must not verify.
+        (
+            "message/context boundary moved",
+            mldsa65_program(&message[1..], &signature, &public_key, b"ctxs"),
+        ),
+    ];
+    for (name, program) in cases.iter() {
+        assert_eq!(Value::Bool(false), execute_latest(program), "{name}");
+    }
+}
+
+#[test]
+fn test_mldsa65_verify_bit_flips_return_false() {
+    let (message, signature, public_key, context) = mldsa65_vectors();
+
+    // ML-DSA-65 signature layout: c_tilde (48 bytes) | z (3200) | hints (61).
+    for (name, index) in [
+        ("c_tilde", 0),
+        ("z", 48 + 1600),
+        ("hints", 48 + 3200),
+        ("last byte", MLDSA65_SIGNATURE_LEN - 1),
+    ] {
+        let mut bad = signature.clone();
+        bad[index] ^= 0x01;
+        assert_eq!(
+            Value::Bool(false),
+            execute_latest(&mldsa65_program(&message, &bad, &public_key, &context)),
+            "bit flip in signature {name}"
+        );
+    }
+
+    // Public key layout: rho (32 bytes) | t1 (1920).
+    for (name, index) in [("rho", 0), ("t1", 32 + 960), ("last byte", 1951)] {
+        let mut bad = public_key.clone();
+        bad[index] ^= 0x01;
+        assert_eq!(
+            Value::Bool(false),
+            execute_latest(&mldsa65_program(&message, &signature, &bad, &context)),
+            "bit flip in public key {name}"
+        );
+    }
+}
+
+#[test]
+fn test_mldsa65_verify_short_signature_or_key_returns_false() {
+    let (message, signature, public_key, context) = mldsa65_vectors();
+
+    for len in [0, 1, MLDSA65_SIGNATURE_LEN - 1] {
+        assert_eq!(
+            Value::Bool(false),
+            execute_latest(&mldsa65_program(
+                &message,
+                &signature[..len],
+                &public_key,
+                &context
+            )),
+            "signature of {len} bytes"
+        );
+    }
+    for len in [0, 1, MLDSA65_PUBLIC_KEY_LEN - 1] {
+        assert_eq!(
+            Value::Bool(false),
+            execute_latest(&mldsa65_program(
+                &message,
+                &signature,
+                &public_key[..len],
+                &context
+            )),
+            "public key of {len} bytes"
+        );
+    }
+    assert_eq!(
+        Value::Bool(false),
+        execute_latest("(ml-dsa-65-verify 0x 0x 0x 0x)"),
+        "all arguments empty"
+    );
+}
+
+#[test]
+fn test_mldsa65_verify_zero_and_ff_inputs_return_false() {
+    let (message, signature, public_key, context) = mldsa65_vectors();
+    for fill in [0x00u8, 0xff] {
+        assert_eq!(
+            Value::Bool(false),
+            execute_latest(&mldsa65_program(
+                &message,
+                &vec![fill; MLDSA65_SIGNATURE_LEN],
+                &public_key,
+                &context
+            )),
+            "signature of all {fill:#04x}"
+        );
+        assert_eq!(
+            Value::Bool(false),
+            execute_latest(&mldsa65_program(
+                &message,
+                &signature,
+                &vec![fill; MLDSA65_PUBLIC_KEY_LEN],
+                &context
+            )),
+            "public key of all {fill:#04x}"
+        );
+    }
+}
+
+/// A buffer longer than its declared maximum is a type error, not `false`.
+/// Analysis rejects these; this pins the runtime's own check.
+#[test]
+fn test_mldsa65_verify_overlong_inputs_error() {
+    let (message, signature, public_key, context) = mldsa65_vectors();
+
+    let mut long_signature = signature.clone();
+    long_signature.push(0);
+    let mut long_key = public_key.clone();
+    long_key.push(0);
+
+    let cases = [
+        (
+            "signature",
+            mldsa65_program(&message, &long_signature, &public_key, &context),
+            MLDSA65_SIGNATURE_LEN,
+        ),
+        (
+            "public key",
+            mldsa65_program(&message, &signature, &long_key, &context),
+            MLDSA65_PUBLIC_KEY_LEN,
+        ),
+        (
+            "context",
+            mldsa65_program(&message, &signature, &public_key, &[0u8; 256]),
+            255,
+        ),
+    ];
+    for (name, program, max_len) in cases.iter() {
+        let err = execute_with_parameters(
+            program.as_str(),
+            ClarityVersion::latest(),
+            StacksEpochId::latest(),
+            false,
+        )
+        .unwrap_err();
+        match err {
+            ClarityEvalError::Vm(VmExecutionError::RuntimeCheck(
+                RuntimeCheckErrorKind::TypeValueError(expected, _),
+            )) => {
+                assert_eq!(
+                    format!("(buff {max_len})"),
+                    format!("{expected}"),
+                    "over-long {name}"
+                );
+            }
+            _ => panic!("expected a type error for an over-long {name}, found {err:?}"),
+        }
+    }
+}
+
+/// Every argument is evaluated, left to right, whatever the lengths of the
+/// signature and key. Each helper appends its digit to `trace`, so the final
+/// value records which arguments ran and in what order.
+#[test]
+fn test_mldsa65_verify_evaluates_all_arguments_in_order() {
+    let preamble = "
+        (define-data-var trace uint u0)
+        (define-private (mark (digit uint))
+            (var-set trace (+ (* (var-get trace) u10) digit)))
+        (define-private (message) (begin (mark u1) 0x00))
+        (define-private (context) (begin (mark u4) 0x))";
+    let valid_length_signature = zeroed_buff_literal(MLDSA65_SIGNATURE_LEN);
+    let valid_length_key = zeroed_buff_literal(MLDSA65_PUBLIC_KEY_LEN);
+
+    let cases = [
+        ("empty signature", "0x", valid_length_key.as_str()),
+        ("short signature", "0x0000", valid_length_key.as_str()),
+        ("empty key", valid_length_signature.as_str(), "0x"),
+        ("short key", valid_length_signature.as_str(), "0x0000"),
+        ("empty signature and key", "0x", "0x"),
+        (
+            "well-formed lengths",
+            valid_length_signature.as_str(),
+            valid_length_key.as_str(),
+        ),
+    ];
+    for (name, signature, key) in cases.iter() {
+        let program = format!(
+            "{preamble}
+            (define-private (signature) (begin (mark u2) {signature}))
+            (define-private (public-key) (begin (mark u3) {key}))
+            (asserts! (not (ml-dsa-65-verify (message) (signature) (public-key) (context)))
+                (err u1))
+            (var-get trace)"
+        );
+        assert_eq!(Value::UInt(1234), execute_latest(&program), "{name}");
+    }
+}
+
+/// A malformed signature or key must not hide an early exit in a later
+/// argument. Before the fix, an empty signature returned `(ok false)` here
+/// without ever evaluating the `unwrap!`.
+#[test]
+fn test_mldsa65_verify_malformed_input_does_not_skip_early_exit() {
+    let valid_length_signature = zeroed_buff_literal(MLDSA65_SIGNATURE_LEN);
+
+    // early exit in the public-key argument, behind a malformed signature
+    let program = "
+        (define-map keys uint (buff 1952))
+        (define-private (check (signature (buff 3309)))
+            (ok (ml-dsa-65-verify 0x00 signature
+                (unwrap! (map-get? keys u1) (err u404))
+                0x)))
+        (check 0x)";
+    assert_eq!(
+        Value::error(Value::UInt(404)).unwrap(),
+        execute_latest(program),
+        "early exit in public-key behind an empty signature"
+    );
+
+    // early exit in the context argument, behind a malformed public key
+    let program = format!(
+        "(define-map contexts uint (buff 255))
+        (define-private (check (public-key (buff 1952)))
+            (ok (ml-dsa-65-verify 0x00 {valid_length_signature} public-key
+                (unwrap! (map-get? contexts u1) (err u405)))))
+        (check 0x)"
+    );
+    assert_eq!(
+        Value::error(Value::UInt(405)).unwrap(),
+        execute_latest(&program),
+        "early exit in context behind an empty public key"
+    );
+}
+
+/// Runtime side of the activation boundary: before `FIRST_VERSION` the three
+/// names are ordinary identifiers a contract may define and cannot call; from
+/// it on they are builtins and reserved.
+///
+/// `FIRST_VERSION` is provisional (see the `DO NOT RELEASE` note on these
+/// entries in `NativeFunctions`). Clarity 6 and 7 are live, so today this test
+/// documents a behaviour change for existing contracts. When the SIP assigns
+/// the real version, move the constant with it; the test then shows every
+/// version live before activation is unaffected.
+#[test]
+fn test_pq_builtins_version_boundary() {
+    const FIRST_VERSION: ClarityVersion = ClarityVersion::Clarity6;
+
+    let calls = [
+        ("ml-dsa-65-verify", "(ml-dsa-65-verify 0x00 0x 0x 0x)"),
+        ("shake128", "(shake128 0x00 u32)"),
+        ("shake256", "(shake256 0x00 u32)"),
+    ];
+    for version in ClarityVersion::ALL.iter().copied() {
+        let available = version >= FIRST_VERSION;
+        for (name, call) in calls.iter() {
+            assert_eq!(
+                available,
+                execute_with_parameters(call, version, StacksEpochId::latest(), false).is_ok(),
+                "{name} call at {version}"
+            );
+
+            let define = format!("(define-constant {name} u1)");
+            assert_eq!(
+                !available,
+                execute_with_parameters(&define, version, StacksEpochId::latest(), false).is_ok(),
+                "{define} at {version}"
+            );
+        }
+    }
+}
+
+proptest! {
+    #[tag(t_prop)]
+    #[test]
+    fn prop_mldsa65_verify_accepts_valid_signatures(
+        seed in any::<[u8; 32]>(),
+        message in vec(any::<u8>(), 0..512),
+        context in vec(any::<u8>(), 0..=255),
+    ) {
+        let key = MlDsa65TestKey::from_seed(&seed);
+        let signature = key.sign(&message, &context);
+        let program = mldsa65_program(&message, &signature, &key.public_key_bytes(), &context);
+        prop_assert_eq!(Value::Bool(true), execute_latest(&program));
+    }
+
+    #[tag(t_prop)]
+    #[test]
+    fn prop_mldsa65_verify_rejects_tampered_message(
+        seed in any::<[u8; 32]>(),
+        message in vec(any::<u8>(), 1..512),
+        context in vec(any::<u8>(), 0..=255),
+        position in any::<proptest::sample::Index>(),
+        bit in 0u8..8,
+    ) {
+        let key = MlDsa65TestKey::from_seed(&seed);
+        let signature = key.sign(&message, &context);
+
+        let mut tampered = message.clone();
+        tampered[position.index(message.len())] ^= 1 << bit;
+        let program = mldsa65_program(&tampered, &signature, &key.public_key_bytes(), &context);
+        prop_assert_eq!(Value::Bool(false), execute_latest(&program));
+    }
+
+    #[tag(t_prop)]
+    #[test]
+    fn prop_mldsa65_verify_rejects_tampered_signature(
+        seed in any::<[u8; 32]>(),
+        message in vec(any::<u8>(), 0..512),
+        context in vec(any::<u8>(), 0..=255),
+        position in 0..MLDSA65_SIGNATURE_LEN,
+        bit in 0u8..8,
+    ) {
+        let key = MlDsa65TestKey::from_seed(&seed);
+        let mut signature = key.sign(&message, &context);
+        signature[position] ^= 1 << bit;
+        let program = mldsa65_program(&message, &signature, &key.public_key_bytes(), &context);
+        prop_assert_eq!(Value::Bool(false), execute_latest(&program));
+    }
+
+    #[tag(t_prop)]
+    #[test]
+    fn prop_mldsa65_verify_rejects_tampered_public_key(
+        seed in any::<[u8; 32]>(),
+        message in vec(any::<u8>(), 0..512),
+        context in vec(any::<u8>(), 0..=255),
+        position in 0..MLDSA65_PUBLIC_KEY_LEN,
+        bit in 0u8..8,
+    ) {
+        let key = MlDsa65TestKey::from_seed(&seed);
+        let signature = key.sign(&message, &context);
+        let mut public_key = key.public_key_bytes();
+        public_key[position] ^= 1 << bit;
+        let program = mldsa65_program(&message, &signature, &public_key, &context);
+        prop_assert_eq!(Value::Bool(false), execute_latest(&program));
+    }
+
+    #[tag(t_prop)]
+    #[test]
+    fn prop_mldsa65_verify_rejects_wrong_context(
+        seed in any::<[u8; 32]>(),
+        message in vec(any::<u8>(), 0..512),
+        signed_context in vec(any::<u8>(), 0..=255),
+        other_context in vec(any::<u8>(), 0..=255),
+    ) {
+        prop_assume!(signed_context != other_context);
+        let key = MlDsa65TestKey::from_seed(&seed);
+        let signature = key.sign(&message, &signed_context);
+        let program =
+            mldsa65_program(&message, &signature, &key.public_key_bytes(), &other_context);
+        prop_assert_eq!(Value::Bool(false), execute_latest(&program));
+    }
+
+    #[tag(t_prop)]
+    #[test]
+    fn prop_mldsa65_verify_rejects_wrong_key(
+        seed in any::<[u8; 32]>(),
+        other_seed in any::<[u8; 32]>(),
+        message in vec(any::<u8>(), 0..512),
+        context in vec(any::<u8>(), 0..=255),
+    ) {
+        prop_assume!(seed != other_seed);
+        let signature = MlDsa65TestKey::from_seed(&seed).sign(&message, &context);
+        let other_key = MlDsa65TestKey::from_seed(&other_seed).public_key_bytes();
+        let program = mldsa65_program(&message, &signature, &other_key, &context);
+        prop_assert_eq!(Value::Bool(false), execute_latest(&program));
+    }
+
+    /// Any well-typed call returns a boolean and never errors, whatever the
+    /// bytes and lengths. Random bytes do not verify.
+    #[tag(t_prop)]
+    #[test]
+    fn prop_mldsa65_verify_arbitrary_inputs_return_false(
+        message in vec(any::<u8>(), 0..512),
+        signature in vec(any::<u8>(), 0..=MLDSA65_SIGNATURE_LEN),
+        public_key in vec(any::<u8>(), 0..=MLDSA65_PUBLIC_KEY_LEN),
+        context in vec(any::<u8>(), 0..=255),
+    ) {
+        let program = mldsa65_program(&message, &signature, &public_key, &context);
+        prop_assert_eq!(Value::Bool(false), execute_latest(&program));
+    }
+
+    /// The same with full-length signature and key, so every case reaches the
+    /// decoder and the verification itself and not only the length checks.
+    #[tag(t_prop)]
+    #[test]
+    fn prop_mldsa65_verify_arbitrary_full_length_inputs_return_false(
+        message in vec(any::<u8>(), 0..512),
+        signature in vec(any::<u8>(), MLDSA65_SIGNATURE_LEN),
+        public_key in vec(any::<u8>(), MLDSA65_PUBLIC_KEY_LEN),
+        context in vec(any::<u8>(), 0..=255),
+    ) {
+        let program = mldsa65_program(&message, &signature, &public_key, &context);
+        prop_assert_eq!(Value::Bool(false), execute_latest(&program));
     }
 }
 

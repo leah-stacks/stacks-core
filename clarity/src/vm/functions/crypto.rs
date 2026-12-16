@@ -358,111 +358,84 @@ const PQ_MESSAGE_MAX_LEN: usize = 1_048_576;
 /// FIPS 204 maximum context-string length.
 const PQ_CONTEXT_MAX_LEN: usize = 255;
 
-pub fn special_mldsa65_verify(
-    args: &[SymbolicExpression],
-    exec_state: &mut ExecutionState,
-    invoke_ctx: &InvocationContext,
-    context: &LocalContext,
-) -> Result<Value, VmExecutionError> {
-    // (ml-dsa-65-verify message signature public-key context)
-    // message: (buff 1048576), signature: (buff 3309), public-key: (buff 1952),
-    // context: (buff 255)
-    check_argument_count(4, args)?;
+/// `(ml-dsa-65-verify message signature public-key context)`
+///
+/// message: `(buff 1048576)`, signature: `(buff 3309)`, public-key: `(buff 1952)`,
+/// context: `(buff 255)`.
+///
+/// Dispatched as `Native205`: the VM evaluates all four arguments, in order,
+/// before this body runs. A malformed signature or key therefore cannot skip
+/// the evaluation of a later argument, and with it a side effect or an
+/// `unwrap!`/`try!` early exit inside that argument's expression.
+///
+/// Result for a well-typed call:
+///   * signature or public key shorter than its fixed length: `false`
+///     (FIPS 204 section 3.6.2 treats a wrong-length input as a failed
+///     verification, not an error);
+///   * anything `ML-DSA.Verify` rejects (non-canonical encoding, bad hint,
+///     wrong message, key or context): `false`;
+///   * otherwise `true`.
+///
+/// A buffer longer than its declared maximum is a type error, which analysis
+/// rejects; the runtime re-checks it because it does not rely on analysis.
+pub fn native_mldsa65_verify(args: Vec<Value>) -> Result<Value, VmExecutionError> {
+    let [
+        message_value,
+        signature_value,
+        public_key_value,
+        context_value,
+    ]: [Value; 4] = args
+        .try_into()
+        .map_err(|_| VmInternalError::Expect("ml-dsa-65-verify received wrong arity".into()))?;
 
-    let arg0 = args
-        .first()
-        .ok_or(RuntimeCheckErrorKind::IncorrectArgumentCount(0, 4))?;
-    let message_value = eval(arg0, exec_state, invoke_ctx, context)?;
-    let message = match message_value.as_ref() {
-        Value::Sequence(SequenceData::Buffer(BuffData { data }))
-            if data.len() <= PQ_MESSAGE_MAX_LEN =>
-        {
-            data
-        }
-        _ => {
-            return Err(RuntimeCheckErrorKind::TypeValueError(
-                Box::new(pq_buff_type(PQ_MESSAGE_MAX_LEN)),
-                message_value.as_ref().to_error_string(),
-            )
-            .into());
-        }
-    };
+    let message = buff_to_vec(&message_value, PQ_MESSAGE_MAX_LEN).ok_or_else(|| {
+        RuntimeCheckErrorKind::TypeValueError(
+            Box::new(pq_buff_type(PQ_MESSAGE_MAX_LEN)),
+            message_value.to_error_string(),
+        )
+    })?;
+    let signature = buff_to_vec(&signature_value, MLDSA65_SIGNATURE_LEN).ok_or_else(|| {
+        RuntimeCheckErrorKind::TypeValueError(
+            Box::new(pq_buff_type(MLDSA65_SIGNATURE_LEN)),
+            signature_value.to_error_string(),
+        )
+    })?;
+    let public_key = buff_to_vec(&public_key_value, MLDSA65_PUBLIC_KEY_LEN).ok_or_else(|| {
+        RuntimeCheckErrorKind::TypeValueError(
+            Box::new(pq_buff_type(MLDSA65_PUBLIC_KEY_LEN)),
+            public_key_value.to_error_string(),
+        )
+    })?;
+    let ctx = buff_to_vec(&context_value, PQ_CONTEXT_MAX_LEN).ok_or_else(|| {
+        RuntimeCheckErrorKind::TypeValueError(
+            Box::new(pq_buff_type(PQ_CONTEXT_MAX_LEN)),
+            context_value.to_error_string(),
+        )
+    })?;
 
-    // Runtime cost is linear in the message length (see the cost functions).
-    runtime_cost(
-        ClarityCostFunction::MlDsa65verify,
-        exec_state,
-        message.len(),
-    )?;
-
-    // Signature: wrong length returns `false` (FIPS 204 and the SIP), not an error.
-    let arg1 = args
-        .get(1)
-        .ok_or(RuntimeCheckErrorKind::IncorrectArgumentCount(1, 4))?;
-    let signature_value = eval(arg1, exec_state, invoke_ctx, context)?;
-    let signature = match signature_value.as_ref() {
-        Value::Sequence(SequenceData::Buffer(BuffData { data }))
-            if data.len() <= MLDSA65_SIGNATURE_LEN =>
-        {
-            if data.len() != MLDSA65_SIGNATURE_LEN {
-                return Ok(Value::Bool(false));
-            }
-            data
-        }
-        _ => {
-            return Err(RuntimeCheckErrorKind::TypeValueError(
-                Box::new(pq_buff_type(MLDSA65_SIGNATURE_LEN)),
-                signature_value.as_ref().to_error_string(),
-            )
-            .into());
-        }
-    };
-
-    // Public key: wrong length returns `false`, not an error.
-    let arg2 = args
-        .get(2)
-        .ok_or(RuntimeCheckErrorKind::IncorrectArgumentCount(2, 4))?;
-    let pubkey_value = eval(arg2, exec_state, invoke_ctx, context)?;
-    let pubkey = match pubkey_value.as_ref() {
-        Value::Sequence(SequenceData::Buffer(BuffData { data }))
-            if data.len() <= MLDSA65_PUBLIC_KEY_LEN =>
-        {
-            if data.len() != MLDSA65_PUBLIC_KEY_LEN {
-                return Ok(Value::Bool(false));
-            }
-            data
-        }
-        _ => {
-            return Err(RuntimeCheckErrorKind::TypeValueError(
-                Box::new(pq_buff_type(MLDSA65_PUBLIC_KEY_LEN)),
-                pubkey_value.as_ref().to_error_string(),
-            )
-            .into());
-        }
-    };
-
-    let arg3 = args
-        .get(3)
-        .ok_or(RuntimeCheckErrorKind::IncorrectArgumentCount(3, 4))?;
-    let ctx_value = eval(arg3, exec_state, invoke_ctx, context)?;
-    let ctx = match ctx_value.as_ref() {
-        Value::Sequence(SequenceData::Buffer(BuffData { data }))
-            if data.len() <= PQ_CONTEXT_MAX_LEN =>
-        {
-            data
-        }
-        _ => {
-            return Err(RuntimeCheckErrorKind::TypeValueError(
-                Box::new(pq_buff_type(PQ_CONTEXT_MAX_LEN)),
-                ctx_value.as_ref().to_error_string(),
-            )
-            .into());
-        }
-    };
+    // Every argument has been evaluated and type-checked by this point, so a
+    // wrong-length signature or key can return `false` without hiding anything.
+    if signature.len() != MLDSA65_SIGNATURE_LEN || public_key.len() != MLDSA65_PUBLIC_KEY_LEN {
+        return Ok(Value::Bool(false));
+    }
 
     Ok(Value::Bool(mldsa65_verify_bool(
-        pubkey, message, signature, ctx,
+        &public_key,
+        &message,
+        &signature,
+        &ctx,
     )))
+}
+
+/// Cost input for `ml-dsa-65-verify`: the message length in bytes. The key,
+/// signature and context have fixed or tightly bounded sizes, so the message
+/// is the only input the runtime cost scales with.
+pub fn cost_input_mldsa65_verify(args: &[Value]) -> Result<u64, VmExecutionError> {
+    let len = match args.first() {
+        Some(Value::Sequence(SequenceData::Buffer(BuffData { data }))) => data.len(),
+        _ => 0,
+    };
+    Ok(u64::try_from(len).unwrap_or(u64::MAX))
 }
 
 /// Shared body of `(shake128 data output-length)` and `(shake256 data output-length)`.
