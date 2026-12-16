@@ -770,10 +770,6 @@ impl CostValues for Costs2Testnet {
         Err(RuntimeError::NotImplemented.into())
     }
 
-    fn cost_slhdsasha2128sverify(_n: u64) -> Result<ExecutionCost, VmExecutionError> {
-        Err(RuntimeError::NotImplemented.into())
-    }
-
     fn cost_shake128(_n: u64) -> Result<ExecutionCost, VmExecutionError> {
         Err(RuntimeError::NotImplemented.into())
     }

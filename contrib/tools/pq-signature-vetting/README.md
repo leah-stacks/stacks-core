@@ -1,24 +1,19 @@
 # Post-quantum signature verifier vetting harness
 
-Vets the candidate Rust verifier crates for the Clarity `ml-dsa-*-verify` and
-`slh-dsa-*-verify` builtins. For each scheme it runs independent implementations
-against the official NIST ACVP known-answer vectors, against each other
-(differential), and against malformed input.
+Vets the candidate Rust verifier crates for the Clarity `ml-dsa-*-verify`
+builtins. It runs independent implementations against the official NIST ACVP
+known-answer vectors, against each other (differential), and against malformed
+input.
 
-Crates under test:
+SLH-DSA was dropped from the builtin scope on 2026-12-11 to keep the first
+release small; it could come back as a later add-on. The harness now covers
+ML-DSA only. The 2026-12-08 SLH-DSA results below are kept for the record.
 
-ML-DSA (FIPS 204):
+Crates under test (ML-DSA, FIPS 204):
 
 - RustCrypto `ml-dsa` 0.1.2 — leaning reference
 - IntegrityChain `fips204` 0.5.0 — independent second implementation
 - Cryspen `libcrux-ml-dsa` 0.0.12 — formal-verification lineage (partial; see caveats)
-
-SLH-DSA (FIPS 205):
-
-- RustCrypto `slh-dsa` 0.2.0 — leaning reference
-- IntegrityChain `fips205` 0.5.0 — independent second implementation
-- `oqs-native-slh-dsa` 0.16.0 — third oracle (pure-Rust port of slhdsa-c / liboqs; a different lineage from the two above)
-- (libcrux and aws-lc-rs have no SLH-DSA)
 
 ## Run
 
@@ -27,17 +22,12 @@ mkdir -p vectors
 # official NIST ACVP ML-DSA sigVer vectors
 curl -sSL -o vectors/ml-dsa-sigver.json \
   https://raw.githubusercontent.com/usnistgov/ACVP-Server/master/gen-val/json-files/ML-DSA-sigVer-FIPS204/internalProjection.json
-# official NIST ACVP SLH-DSA sigVer vectors
-curl -sSL -o vectors/slh-dsa-sigver.json \
-  https://raw.githubusercontent.com/usnistgov/ACVP-Server/master/gen-val/json-files/SLH-DSA-sigVer-FIPS205/internalProjection.json
 cargo run --release
 ```
 
 The process exits non-zero if any check fails, so it drops into CI as-is.
 
 ## What it checks
-
-For each scheme:
 
 1. Conformance: for every NIST ACVP sigVer vector on the pure/external interface,
    each crate returns the NIST-expected accept/reject.
@@ -48,14 +38,11 @@ For each scheme:
    contexts, and require every crate to accept the valid signature and reject a one-bit
    tampered one. This covers inputs the fixed NIST set does not, where there is no
    precomputed answer and independent agreement is the whole assurance. Signatures come
-   from fips204 (ML-DSA) and fips205 (SLH-DSA); the point is that the other, independent
-   crates agree.
+   from fips204; the point is that the other, independent crates agree.
 
 Only the pure / external interface is tested (no pre-hash, external signature format),
-which is what the SIP targets. For SLH-DSA, only the SHA-2 "s" parameter sets
-(128s/192s/256s) are checked, which are the sets the SIP proposes. The context string
-from each vector is passed through, so this exercises the full FIPS 204 / FIPS 205
-verify path.
+which is what the SIP targets. The context string from each vector is passed
+through, so this exercises the full FIPS 204 verify path.
 
 ## Results (2026-12-08)
 

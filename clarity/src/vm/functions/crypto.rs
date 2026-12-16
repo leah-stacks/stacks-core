@@ -30,9 +30,6 @@ use stacks_common::util::secp256k1::{
 };
 use stacks_common::util::secp256r1::{secp256r1_verify, secp256r1_verify_digest};
 use stacks_common::util::shake::{SHAKE_MAX_OUTPUT_LEN, shake128, shake256};
-use stacks_common::util::slhdsa::{
-    SLHDSA_SHA2_128S_PUBLIC_KEY_LEN, SLHDSA_SHA2_128S_SIGNATURE_LEN, slhdsa_sha2_128s_verify_bool,
-};
 
 use crate::vm::contexts::{ExecutionState, InvocationContext};
 use crate::vm::costs::cost_functions::ClarityCostFunction;
@@ -355,10 +352,10 @@ fn pq_buff_type(n: usize) -> TypeSignature {
     ))
 }
 
-/// FIPS 204 / FIPS 205 external-interface message limit for the Clarity PQ verify
+/// FIPS 204 external-interface message limit for the Clarity PQ verify
 /// builtins (the same limit as `ed25519-verify`).
 const PQ_MESSAGE_MAX_LEN: usize = 1_048_576;
-/// FIPS 204 / FIPS 205 maximum context-string length.
+/// FIPS 204 maximum context-string length.
 const PQ_CONTEXT_MAX_LEN: usize = 255;
 
 pub fn special_mldsa65_verify(
@@ -464,110 +461,6 @@ pub fn special_mldsa65_verify(
     };
 
     Ok(Value::Bool(mldsa65_verify_bool(
-        pubkey, message, signature, ctx,
-    )))
-}
-
-pub fn special_slh_dsa_sha2_128s_verify(
-    args: &[SymbolicExpression],
-    exec_state: &mut ExecutionState,
-    invoke_ctx: &InvocationContext,
-    context: &LocalContext,
-) -> Result<Value, VmExecutionError> {
-    // (slh-dsa-sha2-128s-verify message signature public-key context)
-    // message: (buff 1048576), signature: (buff 7856), public-key: (buff 32),
-    // context: (buff 255)
-    check_argument_count(4, args)?;
-
-    let arg0 = args
-        .first()
-        .ok_or(RuntimeCheckErrorKind::IncorrectArgumentCount(0, 4))?;
-    let message_value = eval(arg0, exec_state, invoke_ctx, context)?;
-    let message = match message_value.as_ref() {
-        Value::Sequence(SequenceData::Buffer(BuffData { data }))
-            if data.len() <= PQ_MESSAGE_MAX_LEN =>
-        {
-            data
-        }
-        _ => {
-            return Err(RuntimeCheckErrorKind::TypeValueError(
-                Box::new(pq_buff_type(PQ_MESSAGE_MAX_LEN)),
-                message_value.as_ref().to_error_string(),
-            )
-            .into());
-        }
-    };
-
-    runtime_cost(
-        ClarityCostFunction::SlhDsaSha2128sverify,
-        exec_state,
-        message.len(),
-    )?;
-
-    let arg1 = args
-        .get(1)
-        .ok_or(RuntimeCheckErrorKind::IncorrectArgumentCount(1, 4))?;
-    let signature_value = eval(arg1, exec_state, invoke_ctx, context)?;
-    let signature = match signature_value.as_ref() {
-        Value::Sequence(SequenceData::Buffer(BuffData { data }))
-            if data.len() <= SLHDSA_SHA2_128S_SIGNATURE_LEN =>
-        {
-            if data.len() != SLHDSA_SHA2_128S_SIGNATURE_LEN {
-                return Ok(Value::Bool(false));
-            }
-            data
-        }
-        _ => {
-            return Err(RuntimeCheckErrorKind::TypeValueError(
-                Box::new(pq_buff_type(SLHDSA_SHA2_128S_SIGNATURE_LEN)),
-                signature_value.as_ref().to_error_string(),
-            )
-            .into());
-        }
-    };
-
-    let arg2 = args
-        .get(2)
-        .ok_or(RuntimeCheckErrorKind::IncorrectArgumentCount(2, 4))?;
-    let pubkey_value = eval(arg2, exec_state, invoke_ctx, context)?;
-    let pubkey = match pubkey_value.as_ref() {
-        Value::Sequence(SequenceData::Buffer(BuffData { data }))
-            if data.len() <= SLHDSA_SHA2_128S_PUBLIC_KEY_LEN =>
-        {
-            if data.len() != SLHDSA_SHA2_128S_PUBLIC_KEY_LEN {
-                return Ok(Value::Bool(false));
-            }
-            data
-        }
-        _ => {
-            return Err(RuntimeCheckErrorKind::TypeValueError(
-                Box::new(pq_buff_type(SLHDSA_SHA2_128S_PUBLIC_KEY_LEN)),
-                pubkey_value.as_ref().to_error_string(),
-            )
-            .into());
-        }
-    };
-
-    let arg3 = args
-        .get(3)
-        .ok_or(RuntimeCheckErrorKind::IncorrectArgumentCount(3, 4))?;
-    let ctx_value = eval(arg3, exec_state, invoke_ctx, context)?;
-    let ctx = match ctx_value.as_ref() {
-        Value::Sequence(SequenceData::Buffer(BuffData { data }))
-            if data.len() <= PQ_CONTEXT_MAX_LEN =>
-        {
-            data
-        }
-        _ => {
-            return Err(RuntimeCheckErrorKind::TypeValueError(
-                Box::new(pq_buff_type(PQ_CONTEXT_MAX_LEN)),
-                ctx_value.as_ref().to_error_string(),
-            )
-            .into());
-        }
-    };
-
-    Ok(Value::Bool(slhdsa_sha2_128s_verify_bool(
         pubkey, message, signature, ctx,
     )))
 }

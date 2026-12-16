@@ -774,13 +774,6 @@ impl CostValues for Costs1 {
         Err(RuntimeError::NotImplemented.into())
     }
 
-    fn cost_slhdsasha2128sverify(_n: u64) -> Result<ExecutionCost, VmExecutionError> {
-        // TODO(SIP Q7): SLH-DSA-SHA2-128s runtime cost, from a criterion benchmark of the
-        // native verify, calibrated to this table and rounded up. NotImplemented until the
-        // benchmark lands.
-        Err(RuntimeError::NotImplemented.into())
-    }
-
     fn cost_shake128(_n: u64) -> Result<ExecutionCost, VmExecutionError> {
         // TODO(SIP): SHAKE128 (Clarity 6) runtime cost. n = input bytes + output bytes,
         // so a call pays for what it absorbs and what it squeezes. Set it from a

@@ -33,7 +33,6 @@ pub mod secp256k1;
 pub mod secp256r1;
 pub mod serde_serializers;
 pub mod shake;
-pub mod slhdsa;
 pub mod uint;
 pub mod vrf;
 

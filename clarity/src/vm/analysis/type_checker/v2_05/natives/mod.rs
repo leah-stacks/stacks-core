@@ -843,7 +843,6 @@ impl TypedNativeFunction {
             | AllowanceAll
             | Secp256r1Verify
             | MlDsa65Verify
-            | SlhDsaSha2128sVerify
             | Shake128
             | Shake256
             | VerifyMerkleProof

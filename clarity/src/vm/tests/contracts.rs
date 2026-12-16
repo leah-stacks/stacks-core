@@ -2248,7 +2248,6 @@ fn shadowable_reserved_names_at_clarity7() {
         "secp256r1-verify",
         "shake128",
         "shake256",
-        "slh-dsa-sha2-128s-verify",
         "slice?",
         "stacks-block-height",
         "stacks-block-time",

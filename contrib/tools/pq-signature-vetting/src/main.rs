@@ -1,16 +1,14 @@
 //! Vetting harness for the Rust post-quantum signature verifier crates.
 //!
-//! Covers both schemes in the Clarity `ml-dsa-*-verify` / `slh-dsa-*-verify` SIP:
-//!   ML-DSA  (FIPS 204): RustCrypto `ml-dsa`, IntegrityChain `fips204`, Cryspen `libcrux-ml-dsa`
-//!   SLH-DSA (FIPS 205): RustCrypto `slh-dsa`, IntegrityChain `fips205`  (libcrux has no SLH-DSA)
+//! Covers ML-DSA (FIPS 204), the scheme in the Clarity `ml-dsa-*-verify` SIP:
+//! RustCrypto `ml-dsa`, IntegrityChain `fips204` and Cryspen `libcrux-ml-dsa`.
 //!
-//! For each scheme it runs the candidate crates against:
+//! It runs the candidate crates against:
 //!   1. the official NIST ACVP sigVer known-answer vectors (conformance),
 //!   2. each other, vector by vector (differential testing),
 //!   3. malformed inputs (must reject, never panic).
 //!
-//! Only the pure / external interface groups are used, and for SLH-DSA only the
-//! SHA-2 "s" parameter sets, which is what the SIP targets.
+//! Only the pure / external interface groups are used, which is what the SIP targets.
 
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -100,78 +98,6 @@ fn libcrux_verify(param: &str, pk: &[u8], msg: &[u8], ctx: &[u8], sig: &[u8]) ->
         "ML-DSA-87" => go!(ml_dsa_87, MLDSA87VerificationKey, MLDSA87Signature, 2592, 4627),
         _ => false,
     }
-}
-
-// ========================= SLH-DSA (FIPS 205) =========================
-
-// ---- RustCrypto slh-dsa ----
-fn rustcrypto_slh_verify<P: slh_dsa::ParameterSet>(
-    pk: &[u8],
-    msg: &[u8],
-    ctx: &[u8],
-    sig: &[u8],
-) -> bool {
-    use slh_dsa::{Signature, VerifyingKey};
-    let vk = match VerifyingKey::<P>::try_from(pk) {
-        Ok(k) => k,
-        Err(_) => return false,
-    };
-    let s = match Signature::<P>::try_from(sig) {
-        Ok(s) => s,
-        Err(_) => return false,
-    };
-    vk.try_verify_with_context(msg, ctx, &s).is_ok()
-}
-
-fn rc_slh_verify(param: &str, pk: &[u8], msg: &[u8], ctx: &[u8], sig: &[u8]) -> bool {
-    match param {
-        "SLH-DSA-SHA2-128s" => rustcrypto_slh_verify::<slh_dsa::Sha2_128s>(pk, msg, ctx, sig),
-        "SLH-DSA-SHA2-192s" => rustcrypto_slh_verify::<slh_dsa::Sha2_192s>(pk, msg, ctx, sig),
-        "SLH-DSA-SHA2-256s" => rustcrypto_slh_verify::<slh_dsa::Sha2_256s>(pk, msg, ctx, sig),
-        _ => false,
-    }
-}
-
-// ---- IntegrityChain fips205 ----
-fn fips205_verify(param: &str, pk: &[u8], msg: &[u8], ctx: &[u8], sig: &[u8]) -> bool {
-    use fips205::traits::{SerDes, Verifier};
-    macro_rules! go {
-        ($m:ident) => {{
-            use fips205::$m::{PublicKey, PK_LEN, SIG_LEN};
-            let pk_arr: [u8; PK_LEN] = match pk.try_into() {
-                Ok(a) => a,
-                Err(_) => return false,
-            };
-            let sig_arr: [u8; SIG_LEN] = match sig.try_into() {
-                Ok(a) => a,
-                Err(_) => return false,
-            };
-            match PublicKey::try_from_bytes(pk_arr) {
-                Ok(k) => k.verify(msg, &sig_arr, ctx),
-                Err(_) => false,
-            }
-        }};
-    }
-    match param {
-        "SLH-DSA-SHA2-128s" => go!(slh_dsa_sha2_128s),
-        "SLH-DSA-SHA2-192s" => go!(slh_dsa_sha2_192s),
-        "SLH-DSA-SHA2-256s" => go!(slh_dsa_sha2_256s),
-        _ => false,
-    }
-}
-
-// ---- oqs-native-slh-dsa (third independent oracle; pure-Rust port of slhdsa-c) ----
-fn oqs_slh_verify(param: &str, pk: &[u8], msg: &[u8], ctx: &[u8], sig: &[u8]) -> bool {
-    use OQSNativeDomain::Signing;
-    use OQSNativeSLHDSA::SLHDSA;
-    let scheme = match param {
-        "SLH-DSA-SHA2-128s" => SLHDSA::sha2128s,
-        "SLH-DSA-SHA2-192s" => SLHDSA::sha2192s,
-        "SLH-DSA-SHA2-256s" => SLHDSA::sha2256s,
-        _ => return false,
-    };
-    // arg order here is (signature, message, context, public_key)
-    scheme.isValidSignatureWithContext(sig, msg, ctx, pk)
 }
 
 // ============================= harness =============================
@@ -346,9 +272,8 @@ fn fuzz(verifiers: &[(&str, VerifyFn)], base: &(String, Vec<u8>, Vec<u8>, Vec<u8
 // The fixed NIST vectors have ground truth, so the third oracle adds little there.
 // Its value is on inputs NIST does not cover: generate fresh keypairs, sign random
 // messages under random contexts, and require every crate to accept the valid
-// signature and reject a one-bit-tampered one. Keypairs/signatures come from fips204
-// (ML-DSA) and fips205 (SLH-DSA); the assurance is that the *other*, independent
-// crates agree.
+// signature and reject a one-bit-tampered one. Keypairs/signatures come from fips204;
+// the assurance is that the *other*, independent crates agree.
 
 /// Tiny deterministic PRNG so the message/context/tamper choices are reproducible.
 /// (Keypairs still come from the crates' own OS-backed keygen.)
@@ -388,15 +313,6 @@ macro_rules! ml_ks {
         (pk.into_bytes().to_vec(), sig.to_vec())
     }};
 }
-macro_rules! slh_ks {
-    ($m:ident, $msg:expr, $ctx:expr) => {{
-        use fips205::traits::{SerDes, Signer};
-        let (pk, sk) = fips205::$m::try_keygen().expect("slh-dsa keygen");
-        let sig = sk.try_sign($msg, $ctx, true).expect("slh-dsa sign");
-        (pk.into_bytes().to_vec(), sig.to_vec())
-    }};
-}
-
 fn ks_ml44(m: &[u8], c: &[u8]) -> (Vec<u8>, Vec<u8>) {
     ml_ks!(ml_dsa_44, m, c)
 }
@@ -406,16 +322,6 @@ fn ks_ml65(m: &[u8], c: &[u8]) -> (Vec<u8>, Vec<u8>) {
 fn ks_ml87(m: &[u8], c: &[u8]) -> (Vec<u8>, Vec<u8>) {
     ml_ks!(ml_dsa_87, m, c)
 }
-fn ks_slh128s(m: &[u8], c: &[u8]) -> (Vec<u8>, Vec<u8>) {
-    slh_ks!(slh_dsa_sha2_128s, m, c)
-}
-fn ks_slh192s(m: &[u8], c: &[u8]) -> (Vec<u8>, Vec<u8>) {
-    slh_ks!(slh_dsa_sha2_192s, m, c)
-}
-fn ks_slh256s(m: &[u8], c: &[u8]) -> (Vec<u8>, Vec<u8>) {
-    slh_ks!(slh_dsa_sha2_256s, m, c)
-}
-
 fn randomized(
     title: &str,
     cases: &[(&str, KeygenSign)],
@@ -488,30 +394,11 @@ fn main() {
         ("fips204", fips_verify),
         ("libcrux-ml-dsa", libcrux_verify),
     ];
-    let slh_dsa: &[(&str, VerifyFn)] = &[
-        ("RustCrypto slh-dsa", rc_slh_verify),
-        ("fips205", fips205_verify),
-        ("oqs-native slh-dsa", oqs_slh_verify),
-    ];
-
     let ml_ok = run(
         "NIST ACVP ML-DSA sigVer, pure/external interface",
         "vectors/ml-dsa-sigver.json",
         &["ML-DSA-44", "ML-DSA-65", "ML-DSA-87"],
         ml_dsa,
-    );
-
-    println!("\n{}\n", "-".repeat(64));
-
-    let slh_ok = run(
-        "NIST ACVP SLH-DSA sigVer, pure/external, SHA-2 s-sets",
-        "vectors/slh-dsa-sigver.json",
-        &[
-            "SLH-DSA-SHA2-128s",
-            "SLH-DSA-SHA2-192s",
-            "SLH-DSA-SHA2-256s",
-        ],
-        slh_dsa,
     );
 
     println!("\n{}\n", "-".repeat(64));
@@ -527,28 +414,9 @@ fn main() {
         12,
     );
 
-    println!("\n{}\n", "-".repeat(64));
-
-    let slh_rand = randomized(
-        "Randomized differential: SLH-DSA (signer: fips205)",
-        &[
-            ("SLH-DSA-SHA2-128s", ks_slh128s),
-            ("SLH-DSA-SHA2-192s", ks_slh192s),
-            ("SLH-DSA-SHA2-256s", ks_slh256s),
-        ],
-        slh_dsa,
-        3,
-    );
-
     println!("\n{}", "=".repeat(64));
-    let all_ok = ml_ok && slh_ok && ml_rand && slh_rand;
-    println!(
-        "ML-DSA  fixed:{} random:{}    SLH-DSA  fixed:{} random:{}",
-        yn(ml_ok),
-        yn(ml_rand),
-        yn(slh_ok),
-        yn(slh_rand)
-    );
+    let all_ok = ml_ok && ml_rand;
+    println!("ML-DSA  fixed:{} random:{}", yn(ml_ok), yn(ml_rand));
     if !all_ok {
         std::process::exit(1);
     }

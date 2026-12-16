@@ -1571,26 +1571,6 @@ pre-hash. The function returns `false` for a signature or public key of the wron
     notices: &[],
 };
 
-const SLHDSA128SVERIFY_API: SpecialAPI = SpecialAPI {
-    input_type: "(buff 1048576), (buff 7856), (buff 32), (buff 255)",
-    snippet: "slh-dsa-sha2-128s-verify ${1:message} ${2:signature} ${3:public-key} ${4:context})",
-    output_type: "bool",
-    signature: "(slh-dsa-sha2-128s-verify message signature public-key context)",
-    description: "The `slh-dsa-sha2-128s-verify` function verifies that the provided
-SLH-DSA-SHA2-128s (FIPS 205) `signature` of `message` under `context` was produced by the
-private key corresponding to `public-key`. SLH-DSA is a post-quantum, hash-based signature
-scheme; the SHA2-128s parameter set is NIST security category 1. The `signature` is the
-7856-byte FIPS 205 encoded signature, `public-key` is the 32-byte encoded verification key, and
-`context` is the FIPS 205 context string (up to 255 bytes, and often empty). Verification uses
-the pure FIPS 205 external interface, with no pre-hash. The function returns `false` for a
-signature or public key of the wrong length.",
-    example: "(slh-dsa-sha2-128s-verify 0x68656c6c6f
-    0x00 ;; TODO(SIP): 7856-byte SLH-DSA-SHA2-128s signature
-    0x00 ;; TODO(SIP): 32-byte SLH-DSA-SHA2-128s public key
-    0x) ;; empty context ;; Returns false",
-    notices: &[],
-};
-
 const SHAKE128_API: SpecialAPI = SpecialAPI {
     input_type: "(buff 1048576), uint",
     snippet: "shake128 ${1:data} ${2:output-length}",
@@ -3394,7 +3374,6 @@ pub fn make_api_reference(function: &NativeFunctions) -> FunctionAPI {
         AllowanceAll => make_for_special(&ALLOWANCE_WITH_ALL, function),
         Secp256r1Verify => make_for_special(&SECP256R1VERIFY_API, function),
         MlDsa65Verify => make_for_special(&MLDSA65VERIFY_API, function),
-        SlhDsaSha2128sVerify => make_for_special(&SLHDSA128SVERIFY_API, function),
         Shake128 => make_for_special(&SHAKE128_API, function),
         Shake256 => make_for_special(&SHAKE256_API, function),
         VerifyMerkleProof => make_for_special(&VERIFY_MERKLE_PROOF_API, function),

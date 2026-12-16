@@ -50,7 +50,6 @@ ecdsa = { version = "0.17", default-features = false, features = ["algorithm"] }
 # this is consensus-critical, so the crate version, parameter set, and byte
 # encodings are all fixed and ratified in the SIP, not floated.
 ml-dsa = { version = "0.1", default-features = false, features = ["alloc"] }
-slh-dsa = "0.2"
 
 # Optional dependencies
 getrandom = { version = "0.2", default-features = false, optional = true }

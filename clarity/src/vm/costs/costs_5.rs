@@ -589,14 +589,6 @@ impl CostValues for Costs5 {
         Err(crate::vm::errors::RuntimeError::NotImplemented.into())
     }
 
-    fn cost_slhdsasha2128sverify(_n: u64) -> Result<ExecutionCost, VmExecutionError> {
-        // TODO(SIP Q7): SLH-DSA-SHA2-128s (Clarity 6) runtime cost goes here, in the newest
-        // cost table. Set it from a criterion benchmark of the native verify, calibrated to
-        // this table's unit scale and rounded up. NotImplemented until the benchmark lands,
-        // so the builtin is wired but deliberately not yet callable on-chain.
-        Err(crate::vm::errors::RuntimeError::NotImplemented.into())
-    }
-
     fn cost_shake128(_n: u64) -> Result<ExecutionCost, VmExecutionError> {
         // TODO(SIP): SHAKE128 (Clarity 6) runtime cost. n = input bytes + output bytes,
         // so a call pays for what it absorbs and what it squeezes. Set it from a

@@ -1929,9 +1929,8 @@ proptest! {
     }
 }
 
-/// End-to-end: run the official NIST ACVP FIPS 204 / FIPS 205 sigVer vectors
-/// through the Clarity `ml-dsa-65-verify` and `slh-dsa-sha2-128s-verify` builtins
-/// and assert each returns the NIST-expected accept/reject. The vectors are a
+/// End-to-end: run the official NIST ACVP FIPS 204 sigVer vectors through the
+/// Clarity `ml-dsa-65-verify` builtin and assert each returns the NIST-expected accept/reject. The vectors are a
 /// curated subset (valid and invalid, external/pure interface, with real context
 /// strings) of the ACVP corpora; the full conformance + differential + fuzz
 /// harness runs in CI (see the PR description). Executed with a free cost tracker,
@@ -1950,7 +1949,6 @@ fn pq_verify_nist_acvp_vectors() {
         let alg = v["alg"].as_str().unwrap();
         let func = match alg {
             "ml-dsa-65" => "ml-dsa-65-verify",
-            "slh-dsa-sha2-128s" => "slh-dsa-sha2-128s-verify",
             other => panic!("unknown algorithm in fixture: {other}"),
         };
         let expected = v["testPassed"].as_bool().unwrap();

@@ -1,5 +1,5 @@
 # Vets the Rust post-quantum signature verifier crates behind the Clarity
-#   ml-dsa-*-verify / slh-dsa-*-verify builtins
+#   ml-dsa-*-verify builtins
 # against the official NIST ACVP known-answer vectors (conformance), against each
 # other (differential), against randomly generated signatures, and against
 # malformed input. The harness exits non-zero on any failure, so this job gates
@@ -26,7 +26,6 @@ on:
       - synchronize
     paths:
       - "stacks-common/src/util/mldsa.rs"
-      - "stacks-common/src/util/slhdsa.rs"
       - "clarity/src/vm/functions/crypto.rs"
       - "contrib/tools/pq-signature-vetting/**"
       - ".github/workflows/check-pq-vetting.yml"
@@ -71,8 +70,6 @@ jobs:
           mkdir -p "$TOOL_DIR/vectors"
           curl -sSL --fail -o "$TOOL_DIR/vectors/ml-dsa-sigver.json" \
             https://raw.githubusercontent.com/usnistgov/ACVP-Server/master/gen-val/json-files/ML-DSA-sigVer-FIPS204/internalProjection.json
-          curl -sSL --fail -o "$TOOL_DIR/vectors/slh-dsa-sigver.json" \
-            https://raw.githubusercontent.com/usnistgov/ACVP-Server/master/gen-val/json-files/SLH-DSA-sigVer-FIPS205/internalProjection.json
 
       - name: Run the vetting harness
         working-directory: ${{ env.TOOL_DIR }}

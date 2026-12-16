@@ -482,11 +482,6 @@ impl CostValues for Costs4 {
         Err(RuntimeError::NotImplemented.into())
     }
 
-    fn cost_slhdsasha2128sverify(_n: u64) -> Result<ExecutionCost, VmExecutionError> {
-        // TODO(SIP Q7): SLH-DSA-SHA2-128s runtime cost; benchmark pending. NotImplemented here.
-        Err(RuntimeError::NotImplemented.into())
-    }
-
     fn cost_shake128(_n: u64) -> Result<ExecutionCost, VmExecutionError> {
         Err(RuntimeError::NotImplemented.into())
     }

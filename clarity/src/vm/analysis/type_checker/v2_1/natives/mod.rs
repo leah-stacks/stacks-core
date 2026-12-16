@@ -812,31 +812,6 @@ fn check_mldsa65_verify(
     Ok(TypeSignature::BoolType)
 }
 
-fn check_slh_dsa_sha2_128s_verify(
-    checker: &mut TypeChecker,
-    args: &[SymbolicExpression],
-    context: &TypingContext,
-) -> Result<TypeSignature, StaticCheckError> {
-    check_argument_count(4, args)?;
-    let signature_type = TypeSignature::SequenceType(SequenceSubtype::BufferType(
-        BufferLength::try_from(stacks_common::util::slhdsa::SLHDSA_SHA2_128S_SIGNATURE_LEN as u32)
-            .expect("FATAL: SLH-DSA signature length constant out of range"),
-    ));
-    let pubkey_type = TypeSignature::SequenceType(SequenceSubtype::BufferType(
-        BufferLength::try_from(stacks_common::util::slhdsa::SLHDSA_SHA2_128S_PUBLIC_KEY_LEN as u32)
-            .expect("FATAL: SLH-DSA public key length constant out of range"),
-    ));
-    let context_type = TypeSignature::SequenceType(SequenceSubtype::BufferType(
-        BufferLength::try_from(stacks_common::util::slhdsa::SLHDSA_MAX_CONTEXT_LEN as u32)
-            .expect("FATAL: SLH-DSA context length constant out of range"),
-    ));
-    checker.type_check_expects(&args[0], context, &TypeSignature::BUFFER_MAX)?;
-    checker.type_check_expects(&args[1], context, &signature_type)?;
-    checker.type_check_expects(&args[2], context, &pubkey_type)?;
-    checker.type_check_expects(&args[3], context, &context_type)?;
-    Ok(TypeSignature::BoolType)
-}
-
 /// Type-check `(shake128 data output-length)` / `(shake256 data output-length)`.
 ///
 /// `output-length` must be a `uint` literal in `1..=SHAKE_MAX_OUTPUT_LEN`, so the
@@ -1464,7 +1439,6 @@ impl TypedNativeFunction {
             | AllowanceAll => Special(SpecialNativeFunction(&post_conditions::check_allowance_err)),
             Secp256r1Verify => Special(SpecialNativeFunction(&check_secp256r1_verify)),
             MlDsa65Verify => Special(SpecialNativeFunction(&check_mldsa65_verify)),
-            SlhDsaSha2128sVerify => Special(SpecialNativeFunction(&check_slh_dsa_sha2_128s_verify)),
             Shake128 | Shake256 => Special(SpecialNativeFunction(&check_shake)),
             VerifyMerkleProof => Special(SpecialNativeFunction(&check_verify_merkle_proof)),
             GetBitcoinTxOutput => Special(SpecialNativeFunction(&check_get_bitcoin_tx_output)),
