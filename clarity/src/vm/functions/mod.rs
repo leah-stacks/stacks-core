@@ -197,8 +197,9 @@ define_versioned_named_enum_with_max!(NativeFunctions(ClarityVersion) {
     // will introduce. Clarity 6 is already live, so registering the names here
     // changes name resolution for existing Clarity 6 and 7 contracts: one that
     // contains `(define-constant shake128 u1)` deploys today and fails to
-    // initialize with these entries in place. Their unset (`NotImplemented`)
-    // runtime costs do not prevent that; they only make a call fail at runtime.
+    // initialize with these entries in place. Their runtime costs are set in
+    // `Costs5`, so from Epoch 4.0 the builtins are also callable at this
+    // placeholder version.
     // `test_pq_builtins_version_boundary` pins the current boundary. Before
     // this can ship, move the entries to the new version, move that test's
     // constant with them, add before/at/after-activation tests, and remove

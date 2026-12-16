@@ -476,9 +476,6 @@ impl CostValues for Costs4 {
     }
 
     fn cost_mldsa65verify(_n: u64) -> Result<ExecutionCost, VmExecutionError> {
-        // TODO(SIP): ML-DSA-65 activates at Clarity 6; its real runtime cost comes from a
-        // criterion benchmark of the native verify, calibrated against secp256r1-verify
-        // (runtime 51750) and rounded up, in the Clarity-6 cost table. NotImplemented here.
         Err(RuntimeError::NotImplemented.into())
     }
 

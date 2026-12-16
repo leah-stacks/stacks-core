@@ -581,26 +581,30 @@ impl CostValues for Costs5 {
         Ok(ExecutionCost::runtime(38))
     }
 
-    fn cost_mldsa65verify(_n: u64) -> Result<ExecutionCost, VmExecutionError> {
-        // TODO(SIP): ML-DSA-65 (Clarity 6) runtime cost goes here, in the newest cost
-        // table. Set it from a criterion benchmark of the native verify, calibrated to
-        // this table's unit scale and rounded up. NotImplemented until the benchmark
-        // lands, so the builtin is wired but deliberately not yet callable on-chain.
-        Err(crate::vm::errors::RuntimeError::NotImplemented.into())
+    // Bench: ml-dsa-65-verify/valid-signature message_bytes=[1..65536]; 207 instrs/byte + 6,414,164
+    // at 1 byte. Measured with real signatures, so the count is a full verification and not the
+    // early reject that filler bytes take (5,330,685 instrs).
+    // Base: this run's `+` baseline was 2,913,487 against 3,012,293 for the run this table was
+    // calibrated on; adding that 98,806 offset gives 6,512,970 instrs → 81 units.
+    // Dispatch: NativeFunction205 with cost_input_mldsa65_verify → n = message bytes. The
+    // signature, public key and context have fixed or tightly bounded sizes and are in the base.
+    // Slope: 207/80000 ≈ 1 unit per 386 bytes. >> 8 (÷256) keeps the estimate at or above the
+    // measurement at every size; >> 9 (÷512) falls below it from about 4 KiB (16% low at 64 KiB).
+    fn cost_mldsa65verify(n: u64) -> Result<ExecutionCost, VmExecutionError> {
+        Ok(ExecutionCost::runtime(linear(n >> 8, 1, 81)))
     }
-
-    fn cost_shake128(_n: u64) -> Result<ExecutionCost, VmExecutionError> {
-        // TODO(SIP): SHAKE128 (Clarity 6) runtime cost. n = input bytes + output bytes,
-        // so a call pays for what it absorbs and what it squeezes. Set it from a
-        // criterion benchmark of the native XOF, as linear(n) calibrated to this table
-        // and rounded up. NotImplemented until the benchmark lands.
-        Err(crate::vm::errors::RuntimeError::NotImplemented.into())
+    // Bench: shake128/input-bytes buffer_bytes=[1..65536]; 198 instrs/byte + 2,934,124 base.
+    //        shake128/output-bytes output_bytes=[1..4096]; 38 instrs/byte.
+    // Dispatch: SpecialFunction → n = input bytes + output bytes. Within 1% of sha256 on input
+    // (206 instrs/byte in the same run) and cheaper per output byte, so the sha256 formula
+    // covers both. Base with the offset above: 3,032,930 instrs → 38 units.
+    fn cost_shake128(n: u64) -> Result<ExecutionCost, VmExecutionError> {
+        Ok(ExecutionCost::runtime(linear(n >> 9, 1, 38)))
     }
-
-    fn cost_shake256(_n: u64) -> Result<ExecutionCost, VmExecutionError> {
-        // TODO(SIP): SHAKE256 (Clarity 6) runtime cost; same shape as cost_shake128.
-        // NotImplemented until the benchmark lands.
-        Err(crate::vm::errors::RuntimeError::NotImplemented.into())
+    // Bench: shake256/input-bytes buffer_bytes=[1..65536]; 207 instrs/byte + 2,934,151 base.
+    //        shake256/output-bytes output_bytes=[1..4096]; 48 instrs/byte. Same formula.
+    fn cost_shake256(n: u64) -> Result<ExecutionCost, VmExecutionError> {
+        Ok(ExecutionCost::runtime(linear(n >> 9, 1, 38)))
     }
     // Bench: verify-merkle-proof/siblings sibling_count=[1..24]; 14,885 instrs/sibling + 3,057,211 base.
     // n = sibling_count. 14885/80000 ≈ 0.186 units/sibling; linear(n >> 2, 1, 38): 1 unit per 4 siblings + 38.
@@ -624,5 +628,82 @@ impl CostValues for Costs5 {
     // Uses pure-Rust libsecp256k1; n=1 always (NativeFunction with one argument).
     fn cost_secp256k1decompress(_n: u64) -> Result<ExecutionCost, VmExecutionError> {
         Ok(ExecutionCost::runtime(39))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn runtime(cost: Result<ExecutionCost, VmExecutionError>) -> u64 {
+        let cost = cost.expect("cost function should be implemented");
+        assert_eq!(
+            ExecutionCost::runtime(cost.runtime),
+            cost,
+            "only the runtime dimension should be charged"
+        );
+        cost.runtime
+    }
+
+    /// `ml-dsa-65-verify`: 81 units plus one per 256 message bytes.
+    #[test]
+    fn cost_mldsa65verify_formula() {
+        for (message_bytes, expected) in [
+            (0, 81),
+            (1, 81),
+            (255, 81),
+            (256, 82),
+            (4096, 97),
+            (65536, 337),
+            (1_048_576, 4177),
+        ] {
+            assert_eq!(
+                expected,
+                runtime(Costs5::cost_mldsa65verify(message_bytes)),
+                "message of {message_bytes} bytes"
+            );
+        }
+    }
+
+    /// The estimate stays at or above the instruction counts measured with
+    /// `clarity-cost-bench` (valid signatures, 80,000 instructions per unit).
+    #[test]
+    fn cost_mldsa65verify_covers_measured_instructions() {
+        const INSTRUCTIONS_PER_UNIT: u64 = 80_000;
+        for (message_bytes, measured_instructions) in [
+            (1u64, 6_414_164u64),
+            (64, 6_427_281),
+            (256, 6_478_966),
+            (1024, 6_635_897),
+            (4096, 7_278_468),
+            (16384, 9_839_390),
+            (65536, 19_987_629),
+        ] {
+            let charged =
+                runtime(Costs5::cost_mldsa65verify(message_bytes)) * INSTRUCTIONS_PER_UNIT;
+            assert!(
+                charged >= measured_instructions,
+                "{message_bytes}-byte message: charged {charged} < measured {measured_instructions}"
+            );
+        }
+    }
+
+    /// `shake128` and `shake256` are priced like `sha256`, on input plus output bytes.
+    #[test]
+    fn cost_shake_matches_sha256() {
+        for n in [0, 1, 511, 512, 4096, 65536, 1_048_576 + 4096] {
+            let sha256 = runtime(Costs5::cost_sha256(n));
+            assert_eq!(
+                sha256,
+                runtime(Costs5::cost_shake128(n)),
+                "shake128, n = {n}"
+            );
+            assert_eq!(
+                sha256,
+                runtime(Costs5::cost_shake256(n)),
+                "shake256, n = {n}"
+            );
+        }
+        assert_eq!(38, runtime(Costs5::cost_shake256(33)));
     }
 }
