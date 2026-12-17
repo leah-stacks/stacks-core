@@ -46,7 +46,7 @@ p256 = { version = "0.14", default-features = false, features = ["alloc", "ecdsa
 k256 = { version = "0.14", default-features = false, features = ["alloc", "ecdsa"] }
 ecdsa = { version = "0.17", default-features = false, features = ["algorithm"] }
 
-# Post-quantum signatures (FIPS 204 ML-DSA-65). Pinned to an exact version
+# Post-quantum signatures (FIPS 204 ML-DSA). Pinned to an exact version
 # (`=`), not a semver range: verification is consensus-critical, so an upgrade
 # must be a deliberate change that re-runs the vetting harness. Keep this in
 # step with contrib/tools/pq-signature-vetting/Cargo.toml; the PQ vetting

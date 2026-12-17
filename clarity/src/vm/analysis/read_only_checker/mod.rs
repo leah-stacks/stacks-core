@@ -298,7 +298,9 @@ impl<'a, 'b> ReadOnlyChecker<'a, 'b> {
             | Secp256k1Recover
             | Secp256k1Verify
             | Secp256r1Verify
+            | MlDsa44Verify
             | MlDsa65Verify
+            | MlDsa87Verify
             | Shake128
             | Shake256
             | Ed25519Verify

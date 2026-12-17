@@ -1552,6 +1552,30 @@ NIST P-256 curve (also known as secp256r1).",
     notices: &[],
 };
 
+const MLDSA44VERIFY_API: SpecialAPI = SpecialAPI {
+    input_type: "(buff 1048576), (buff 2420), (buff 1312), (buff 255)",
+    snippet: "ml-dsa-44-verify ${1:message} ${2:signature} ${3:public-key} ${4:context})",
+    output_type: "bool",
+    signature: "(ml-dsa-44-verify message signature public-key context)",
+    description: "The `ml-dsa-44-verify` function verifies that the provided ML-DSA-44 (FIPS 204)
+`signature` of `message` under `context` was produced by the private key corresponding to
+`public-key`. ML-DSA-44 is a post-quantum, lattice-based signature scheme (NIST security
+category 2). The `signature` is the 2420-byte FIPS 204 encoded signature, `public-key` is the
+1312-byte encoded verification key, and `context` is the FIPS 204 context string (up to 255
+bytes, and often empty). Verification uses the pure FIPS 204 external interface, with no
+pre-hash. The function returns `false` for a signature or public key shorter than its fixed
+length, and for any signature that does not verify, including one made with another ML-DSA
+parameter set. All four arguments are evaluated, in order, before the result is decided, so a
+malformed signature or key does not skip the evaluation of a later argument. The other
+parameter sets are `ml-dsa-44-verify` (category 2), `ml-dsa-65-verify` (category 3) and
+`ml-dsa-87-verify` (category 5).",
+    example: "(ml-dsa-44-verify 0x68656c6c6f
+    0x00 ;; TODO(SIP): 2420-byte ML-DSA-44 signature
+    0x00 ;; TODO(SIP): 1312-byte ML-DSA-44 public key
+    0x) ;; empty context ;; Returns false",
+    notices: &[],
+};
+
 const MLDSA65VERIFY_API: SpecialAPI = SpecialAPI {
     input_type: "(buff 1048576), (buff 3309), (buff 1952), (buff 255)",
     snippet: "ml-dsa-65-verify ${1:message} ${2:signature} ${3:public-key} ${4:context})",
@@ -1564,12 +1588,38 @@ category 3). The `signature` is the 3309-byte FIPS 204 encoded signature, `publi
 1952-byte encoded verification key, and `context` is the FIPS 204 context string (up to 255
 bytes, and often empty). Verification uses the pure FIPS 204 external interface, with no
 pre-hash. The function returns `false` for a signature or public key shorter than its fixed
-length, and for any signature that does not verify. All four arguments are evaluated, in
-order, before the result is decided, so a malformed signature or key does not skip the
-evaluation of a later argument.",
+length, and for any signature that does not verify, including one made with another ML-DSA
+parameter set. All four arguments are evaluated, in order, before the result is decided, so a
+malformed signature or key does not skip the evaluation of a later argument. The other
+parameter sets are `ml-dsa-44-verify` (category 2), `ml-dsa-65-verify` (category 3) and
+`ml-dsa-87-verify` (category 5).",
     example: "(ml-dsa-65-verify 0x68656c6c6f
     0x00 ;; TODO(SIP): 3309-byte ML-DSA-65 signature
     0x00 ;; TODO(SIP): 1952-byte ML-DSA-65 public key
+    0x) ;; empty context ;; Returns false",
+    notices: &[],
+};
+
+const MLDSA87VERIFY_API: SpecialAPI = SpecialAPI {
+    input_type: "(buff 1048576), (buff 4627), (buff 2592), (buff 255)",
+    snippet: "ml-dsa-87-verify ${1:message} ${2:signature} ${3:public-key} ${4:context})",
+    output_type: "bool",
+    signature: "(ml-dsa-87-verify message signature public-key context)",
+    description: "The `ml-dsa-87-verify` function verifies that the provided ML-DSA-87 (FIPS 204)
+`signature` of `message` under `context` was produced by the private key corresponding to
+`public-key`. ML-DSA-87 is a post-quantum, lattice-based signature scheme (NIST security
+category 5). The `signature` is the 4627-byte FIPS 204 encoded signature, `public-key` is the
+2592-byte encoded verification key, and `context` is the FIPS 204 context string (up to 255
+bytes, and often empty). Verification uses the pure FIPS 204 external interface, with no
+pre-hash. The function returns `false` for a signature or public key shorter than its fixed
+length, and for any signature that does not verify, including one made with another ML-DSA
+parameter set. All four arguments are evaluated, in order, before the result is decided, so a
+malformed signature or key does not skip the evaluation of a later argument. The other
+parameter sets are `ml-dsa-44-verify` (category 2), `ml-dsa-65-verify` (category 3) and
+`ml-dsa-87-verify` (category 5).",
+    example: "(ml-dsa-87-verify 0x68656c6c6f
+    0x00 ;; TODO(SIP): 4627-byte ML-DSA-87 signature
+    0x00 ;; TODO(SIP): 2592-byte ML-DSA-87 public key
     0x) ;; empty context ;; Returns false",
     notices: &[],
 };
@@ -3376,7 +3426,9 @@ pub fn make_api_reference(function: &NativeFunctions) -> FunctionAPI {
         AllowanceWithPox => make_for_special(&ALLOWANCE_WITH_POX, function),
         AllowanceAll => make_for_special(&ALLOWANCE_WITH_ALL, function),
         Secp256r1Verify => make_for_special(&SECP256R1VERIFY_API, function),
+        MlDsa44Verify => make_for_special(&MLDSA44VERIFY_API, function),
         MlDsa65Verify => make_for_special(&MLDSA65VERIFY_API, function),
+        MlDsa87Verify => make_for_special(&MLDSA87VERIFY_API, function),
         Shake128 => make_for_special(&SHAKE128_API, function),
         Shake256 => make_for_special(&SHAKE256_API, function),
         VerifyMerkleProof => make_for_special(&VERIFY_MERKLE_PROOF_API, function),

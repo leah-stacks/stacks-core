@@ -1,1 +1,1 @@
-Added the Clarity builtin `ml-dsa-65-verify`, which verifies an ML-DSA-65 (FIPS 204) signature over a message with a context string. Draft for the post-quantum SIP: the activating Clarity version and the runtime cost are not final.
+Added the Clarity builtins `ml-dsa-44-verify`, `ml-dsa-65-verify` and `ml-dsa-87-verify`, which verify an ML-DSA (FIPS 204) signature over a message with a context string, one builtin per parameter set. Draft for the post-quantum SIP: the activating Clarity version, the set of parameter sets exposed and the runtime costs are not final.

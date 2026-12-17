@@ -18,7 +18,8 @@
 //! Covers ML-DSA (FIPS 204), the scheme in the Clarity `ml-dsa-*-verify` SIP:
 //! RustCrypto `ml-dsa`, IntegrityChain `fips204` and Cryspen `libcrux-ml-dsa`,
 //! plus the verifier stacks-core actually ships: the `stacks-common` wrapper
-//! behind the `ml-dsa-65-verify` builtin, linked from this repository by path.
+//! behind the `ml-dsa-44-verify`, `ml-dsa-65-verify` and `ml-dsa-87-verify`
+//! builtins, linked from this repository by path.
 //!
 //! It runs the verifiers against:
 //!   1. the official NIST ACVP sigVer known-answer vectors (conformance),
@@ -147,13 +148,16 @@ fn libcrux_verify(param: &str, pk: &[u8], msg: &[u8], ctx: &[u8], sig: &[u8]) ->
 }
 
 // ---- stacks-common (the verifier stacks-core ships) ----
-/// The production wrapper behind the Clarity `ml-dsa-65-verify` builtin. It is
-/// the same source file the node compiles, so a change to the wrapper or to its
-/// pinned `ml-dsa` release is exercised here and not only an adapter that
-/// resembles it.
+/// The production wrapper behind the Clarity `ml-dsa-NN-verify` builtins, one
+/// entry point per parameter set. It is the same source file the node compiles,
+/// so a change to the wrapper or to its pinned `ml-dsa` release is exercised
+/// here and not only an adapter that resembles it.
 fn shipped_verify(param: &str, pk: &[u8], msg: &[u8], ctx: &[u8], sig: &[u8]) -> bool {
+    use stacks_common::util::mldsa;
     match param {
-        "ML-DSA-65" => stacks_common::util::mldsa::mldsa65_verify_bool(pk, msg, sig, ctx),
+        "ML-DSA-44" => mldsa::mldsa44_verify_bool(pk, msg, sig, ctx),
+        "ML-DSA-65" => mldsa::mldsa65_verify_bool(pk, msg, sig, ctx),
+        "ML-DSA-87" => mldsa::mldsa87_verify_bool(pk, msg, sig, ctx),
         _ => false,
     }
 }
@@ -618,7 +622,7 @@ fn main() {
         Verifier {
             name: "stacks-common (shipped)",
             verify: shipped_verify,
-            params: &["ML-DSA-65"],
+            params: ALL_PARAMS,
         },
     ];
 

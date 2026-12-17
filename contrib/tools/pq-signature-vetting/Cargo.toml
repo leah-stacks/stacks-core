@@ -11,7 +11,7 @@ libcrux-ml-dsa = { version = "=0.0.12", default-features = false, features = ["m
 # node's own dependency in stacks-common/Cargo.toml; the PQ vetting workflow
 # fails if the two lockfiles resolve a different ml-dsa dependency closure.
 ml-dsa = { version = "=0.1.2", default-features = false, features = ["alloc"] }
-# The verifier stacks-core ships: the wrapper behind `ml-dsa-65-verify`, built
+# The verifier stacks-core ships: the wrapper behind the `ml-dsa-NN-verify` builtins, built
 # from this repository so the harness exercises production code.
 stacks-common = { path = "../../../stacks-common", default-features = false }
 # IntegrityChain (independent second implementation)

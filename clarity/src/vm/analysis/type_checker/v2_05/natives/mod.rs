@@ -842,7 +842,9 @@ impl TypedNativeFunction {
             | AllowanceWithPox
             | AllowanceAll
             | Secp256r1Verify
+            | MlDsa44Verify
             | MlDsa65Verify
+            | MlDsa87Verify
             | Shake128
             | Shake256
             | VerifyMerkleProof

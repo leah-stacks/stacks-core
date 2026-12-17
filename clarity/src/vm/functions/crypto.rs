@@ -23,7 +23,9 @@ use stacks_common::types::chainstate::StacksAddress;
 use stacks_common::util::ed25519::ed25519_verify;
 use stacks_common::util::hash;
 use stacks_common::util::mldsa::{
-    MLDSA65_PUBLIC_KEY_LEN, MLDSA65_SIGNATURE_LEN, mldsa65_verify_bool,
+    MLDSA44_PUBLIC_KEY_LEN, MLDSA44_SIGNATURE_LEN, MLDSA65_PUBLIC_KEY_LEN, MLDSA65_SIGNATURE_LEN,
+    MLDSA87_PUBLIC_KEY_LEN, MLDSA87_SIGNATURE_LEN, mldsa44_verify_bool, mldsa65_verify_bool,
+    mldsa87_verify_bool,
 };
 use stacks_common::util::secp256k1::{
     Secp256k1PublicKey, secp256k1_decompress, secp256k1_recover_rsv, secp256k1_verify,
@@ -358,10 +360,50 @@ const PQ_MESSAGE_MAX_LEN: usize = 1_048_576;
 /// FIPS 204 maximum context-string length.
 const PQ_CONTEXT_MAX_LEN: usize = 255;
 
-/// `(ml-dsa-65-verify message signature public-key context)`
+/// An ML-DSA verifier from `stacks-common`:
+/// `(public_key, message, signature, context) -> verifies`.
+type MlDsaVerifyFn = fn(&[u8], &[u8], &[u8], &[u8]) -> bool;
+
+/// One ML-DSA parameter set as the verify builtins see it: its name, its fixed
+/// encoded sizes, and the `stacks-common` verifier for it.
+struct MlDsaVerifier {
+    /// Clarity name of the builtin, for error messages.
+    name: &'static str,
+    signature_len: usize,
+    public_key_len: usize,
+    verify: MlDsaVerifyFn,
+}
+
+const MLDSA44: MlDsaVerifier = MlDsaVerifier {
+    name: "ml-dsa-44-verify",
+    signature_len: MLDSA44_SIGNATURE_LEN,
+    public_key_len: MLDSA44_PUBLIC_KEY_LEN,
+    verify: mldsa44_verify_bool,
+};
+const MLDSA65: MlDsaVerifier = MlDsaVerifier {
+    name: "ml-dsa-65-verify",
+    signature_len: MLDSA65_SIGNATURE_LEN,
+    public_key_len: MLDSA65_PUBLIC_KEY_LEN,
+    verify: mldsa65_verify_bool,
+};
+const MLDSA87: MlDsaVerifier = MlDsaVerifier {
+    name: "ml-dsa-87-verify",
+    signature_len: MLDSA87_SIGNATURE_LEN,
+    public_key_len: MLDSA87_PUBLIC_KEY_LEN,
+    verify: mldsa87_verify_bool,
+};
+
+/// Shared body of the three `(ml-dsa-NN-verify message signature public-key context)`
+/// builtins. They differ only in the fixed signature and public-key lengths and
+/// in the parameter set verified:
 ///
-/// message: `(buff 1048576)`, signature: `(buff 3309)`, public-key: `(buff 1952)`,
-/// context: `(buff 255)`.
+/// | builtin            | signature     | public-key    |
+/// | ------------------ | ------------- | ------------- |
+/// | `ml-dsa-44-verify` | `(buff 2420)` | `(buff 1312)` |
+/// | `ml-dsa-65-verify` | `(buff 3309)` | `(buff 1952)` |
+/// | `ml-dsa-87-verify` | `(buff 4627)` | `(buff 2592)` |
+///
+/// message is `(buff 1048576)` and context is `(buff 255)` for all three.
 ///
 /// Dispatched as `Native205`: the VM evaluates all four arguments, in order,
 /// before this body runs. A malformed signature or key therefore cannot skip
@@ -373,12 +415,16 @@ const PQ_CONTEXT_MAX_LEN: usize = 255;
 ///     (FIPS 204 section 3.6.2 treats a wrong-length input as a failed
 ///     verification, not an error);
 ///   * anything `ML-DSA.Verify` rejects (non-canonical encoding, bad hint,
-///     wrong message, key or context): `false`;
+///     wrong message, key or context, or a key and signature from another
+///     parameter set): `false`;
 ///   * otherwise `true`.
 ///
 /// A buffer longer than its declared maximum is a type error, which analysis
 /// rejects; the runtime re-checks it because it does not rely on analysis.
-pub fn native_mldsa65_verify(args: Vec<Value>) -> Result<Value, VmExecutionError> {
+fn native_mldsa_verify(
+    verifier: &MlDsaVerifier,
+    args: Vec<Value>,
+) -> Result<Value, VmExecutionError> {
     let [
         message_value,
         signature_value,
@@ -386,7 +432,7 @@ pub fn native_mldsa65_verify(args: Vec<Value>) -> Result<Value, VmExecutionError
         context_value,
     ]: [Value; 4] = args
         .try_into()
-        .map_err(|_| VmInternalError::Expect("ml-dsa-65-verify received wrong arity".into()))?;
+        .map_err(|_| VmInternalError::Expect(format!("{} received wrong arity", verifier.name)))?;
 
     let message = buff_to_vec(&message_value, PQ_MESSAGE_MAX_LEN).ok_or_else(|| {
         RuntimeCheckErrorKind::TypeValueError(
@@ -394,15 +440,15 @@ pub fn native_mldsa65_verify(args: Vec<Value>) -> Result<Value, VmExecutionError
             message_value.to_error_string(),
         )
     })?;
-    let signature = buff_to_vec(&signature_value, MLDSA65_SIGNATURE_LEN).ok_or_else(|| {
+    let signature = buff_to_vec(&signature_value, verifier.signature_len).ok_or_else(|| {
         RuntimeCheckErrorKind::TypeValueError(
-            Box::new(pq_buff_type(MLDSA65_SIGNATURE_LEN)),
+            Box::new(pq_buff_type(verifier.signature_len)),
             signature_value.to_error_string(),
         )
     })?;
-    let public_key = buff_to_vec(&public_key_value, MLDSA65_PUBLIC_KEY_LEN).ok_or_else(|| {
+    let public_key = buff_to_vec(&public_key_value, verifier.public_key_len).ok_or_else(|| {
         RuntimeCheckErrorKind::TypeValueError(
-            Box::new(pq_buff_type(MLDSA65_PUBLIC_KEY_LEN)),
+            Box::new(pq_buff_type(verifier.public_key_len)),
             public_key_value.to_error_string(),
         )
     })?;
@@ -415,11 +461,11 @@ pub fn native_mldsa65_verify(args: Vec<Value>) -> Result<Value, VmExecutionError
 
     // Every argument has been evaluated and type-checked by this point, so a
     // wrong-length signature or key can return `false` without hiding anything.
-    if signature.len() != MLDSA65_SIGNATURE_LEN || public_key.len() != MLDSA65_PUBLIC_KEY_LEN {
+    if signature.len() != verifier.signature_len || public_key.len() != verifier.public_key_len {
         return Ok(Value::Bool(false));
     }
 
-    Ok(Value::Bool(mldsa65_verify_bool(
+    Ok(Value::Bool((verifier.verify)(
         &public_key,
         &message,
         &signature,
@@ -427,10 +473,28 @@ pub fn native_mldsa65_verify(args: Vec<Value>) -> Result<Value, VmExecutionError
     )))
 }
 
-/// Cost input for `ml-dsa-65-verify`: the message length in bytes. The key,
-/// signature and context have fixed or tightly bounded sizes, so the message
-/// is the only input the runtime cost scales with.
-pub fn cost_input_mldsa65_verify(args: &[Value]) -> Result<u64, VmExecutionError> {
+/// `(ml-dsa-44-verify message signature public-key context)`. See
+/// [`native_mldsa_verify`].
+pub fn native_mldsa44_verify(args: Vec<Value>) -> Result<Value, VmExecutionError> {
+    native_mldsa_verify(&MLDSA44, args)
+}
+
+/// `(ml-dsa-65-verify message signature public-key context)`. See
+/// [`native_mldsa_verify`].
+pub fn native_mldsa65_verify(args: Vec<Value>) -> Result<Value, VmExecutionError> {
+    native_mldsa_verify(&MLDSA65, args)
+}
+
+/// `(ml-dsa-87-verify message signature public-key context)`. See
+/// [`native_mldsa_verify`].
+pub fn native_mldsa87_verify(args: Vec<Value>) -> Result<Value, VmExecutionError> {
+    native_mldsa_verify(&MLDSA87, args)
+}
+
+/// Cost input for the `ml-dsa-NN-verify` builtins: the message length in bytes.
+/// The key, signature and context have fixed or tightly bounded sizes, so the
+/// message is the only input the runtime cost scales with.
+pub fn cost_input_mldsa_verify(args: &[Value]) -> Result<u64, VmExecutionError> {
     let len = match args.first() {
         Some(Value::Sequence(SequenceData::Buffer(BuffData { data }))) => data.len(),
         _ => 0,

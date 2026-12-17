@@ -787,29 +787,76 @@ fn check_secp256r1_verify(
     Ok(TypeSignature::BoolType)
 }
 
-fn check_mldsa65_verify(
+/// Type-check `(ml-dsa-NN-verify message signature public-key context)`.
+///
+/// The three builtins share a signature except for the fixed lengths of the
+/// signature and public key, which are the FIPS 204 encoded sizes for the
+/// parameter set.
+fn check_mldsa_verify(
     checker: &mut TypeChecker,
     args: &[SymbolicExpression],
     context: &TypingContext,
+    signature_len: usize,
+    public_key_len: usize,
 ) -> Result<TypeSignature, StaticCheckError> {
     check_argument_count(4, args)?;
-    let signature_type = TypeSignature::SequenceType(SequenceSubtype::BufferType(
-        BufferLength::try_from(stacks_common::util::mldsa::MLDSA65_SIGNATURE_LEN as u32)
-            .expect("FATAL: ML-DSA signature length constant out of range"),
-    ));
-    let pubkey_type = TypeSignature::SequenceType(SequenceSubtype::BufferType(
-        BufferLength::try_from(stacks_common::util::mldsa::MLDSA65_PUBLIC_KEY_LEN as u32)
-            .expect("FATAL: ML-DSA public key length constant out of range"),
-    ));
-    let context_type = TypeSignature::SequenceType(SequenceSubtype::BufferType(
-        BufferLength::try_from(stacks_common::util::mldsa::MLDSA_MAX_CONTEXT_LEN as u32)
-            .expect("FATAL: ML-DSA context length constant out of range"),
-    ));
+    let buff_type = |len: usize, what: &str| {
+        let len = u32::try_from(len)
+            .ok()
+            .and_then(|len| BufferLength::try_from(len).ok())
+            .unwrap_or_else(|| panic!("FATAL: ML-DSA {what} length constant out of range"));
+        TypeSignature::SequenceType(SequenceSubtype::BufferType(len))
+    };
+    let signature_type = buff_type(signature_len, "signature");
+    let pubkey_type = buff_type(public_key_len, "public key");
+    let context_type = buff_type(stacks_common::util::mldsa::MLDSA_MAX_CONTEXT_LEN, "context");
     checker.type_check_expects(&args[0], context, &TypeSignature::BUFFER_MAX)?;
     checker.type_check_expects(&args[1], context, &signature_type)?;
     checker.type_check_expects(&args[2], context, &pubkey_type)?;
     checker.type_check_expects(&args[3], context, &context_type)?;
     Ok(TypeSignature::BoolType)
+}
+
+fn check_mldsa44_verify(
+    checker: &mut TypeChecker,
+    args: &[SymbolicExpression],
+    context: &TypingContext,
+) -> Result<TypeSignature, StaticCheckError> {
+    check_mldsa_verify(
+        checker,
+        args,
+        context,
+        stacks_common::util::mldsa::MLDSA44_SIGNATURE_LEN,
+        stacks_common::util::mldsa::MLDSA44_PUBLIC_KEY_LEN,
+    )
+}
+
+fn check_mldsa65_verify(
+    checker: &mut TypeChecker,
+    args: &[SymbolicExpression],
+    context: &TypingContext,
+) -> Result<TypeSignature, StaticCheckError> {
+    check_mldsa_verify(
+        checker,
+        args,
+        context,
+        stacks_common::util::mldsa::MLDSA65_SIGNATURE_LEN,
+        stacks_common::util::mldsa::MLDSA65_PUBLIC_KEY_LEN,
+    )
+}
+
+fn check_mldsa87_verify(
+    checker: &mut TypeChecker,
+    args: &[SymbolicExpression],
+    context: &TypingContext,
+) -> Result<TypeSignature, StaticCheckError> {
+    check_mldsa_verify(
+        checker,
+        args,
+        context,
+        stacks_common::util::mldsa::MLDSA87_SIGNATURE_LEN,
+        stacks_common::util::mldsa::MLDSA87_PUBLIC_KEY_LEN,
+    )
 }
 
 /// Type-check `(shake128 data output-length)` / `(shake256 data output-length)`.
@@ -1438,7 +1485,9 @@ impl TypedNativeFunction {
             | AllowanceWithPox
             | AllowanceAll => Special(SpecialNativeFunction(&post_conditions::check_allowance_err)),
             Secp256r1Verify => Special(SpecialNativeFunction(&check_secp256r1_verify)),
+            MlDsa44Verify => Special(SpecialNativeFunction(&check_mldsa44_verify)),
             MlDsa65Verify => Special(SpecialNativeFunction(&check_mldsa65_verify)),
+            MlDsa87Verify => Special(SpecialNativeFunction(&check_mldsa87_verify)),
             Shake128 | Shake256 => Special(SpecialNativeFunction(&check_shake)),
             VerifyMerkleProof => Special(SpecialNativeFunction(&check_verify_merkle_proof)),
             GetBitcoinTxOutput => Special(SpecialNativeFunction(&check_get_bitcoin_tx_output)),

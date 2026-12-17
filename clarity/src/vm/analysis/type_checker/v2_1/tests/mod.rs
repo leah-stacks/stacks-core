@@ -1781,84 +1781,150 @@ fn zero_buff_literal(len: usize) -> String {
     format!("0x{}", "00".repeat(len))
 }
 
+/// The three ML-DSA verify builtins, with the fixed signature and public-key
+/// lengths of each parameter set: `(name, signature bytes, public-key bytes)`.
+const ML_DSA_VERIFY_BUILTINS: [(&str, u32, u32); 3] = [
+    ("ml-dsa-44-verify", 2420, 1312),
+    ("ml-dsa-65-verify", 3309, 1952),
+    ("ml-dsa-87-verify", 4627, 2592),
+];
+
 #[test]
-fn test_ml_dsa_65_verify() {
-    let msg = "0x616263";
-    let sig = zero_buff_literal(3309);
-    let pk = zero_buff_literal(1952);
-
-    let good = [
-        format!("(ml-dsa-65-verify {msg} {sig} {pk} 0x)"),
-        // maximum-length context
-        format!(
-            "(ml-dsa-65-verify {msg} {sig} {pk} {})",
-            zero_buff_literal(255)
-        ),
-        // `(buff N)` admits shorter buffers; such a call returns `false` at runtime
-        "(ml-dsa-65-verify 0x 0x 0x 0x)".to_string(),
-        // arguments can be arbitrary buffer-typed expressions
-        format!("(ml-dsa-65-verify (sha256 0x00) {sig} (unwrap-panic (some {pk})) 0x)"),
-    ];
-    for good_test in good.iter() {
-        assert_eq!(
-            "bool",
-            &format!("{}", type_check_helper(good_test).unwrap()),
-            "{good_test}"
-        );
-    }
-
+fn test_ml_dsa_verify() {
     let buff =
         |len: u32| TypeSignature::SequenceType(BufferType(BufferLength::try_from(len).unwrap()));
-    let bad = [
-        // signature one byte over (buff 3309)
-        (
-            format!(
-                "(ml-dsa-65-verify {msg} {} {pk} 0x)",
-                zero_buff_literal(3310)
+
+    for (name, sig_len, pk_len) in ML_DSA_VERIFY_BUILTINS {
+        let msg = "0x616263";
+        let sig = zero_buff_literal(sig_len as usize);
+        let pk = zero_buff_literal(pk_len as usize);
+
+        let good = [
+            format!("({name} {msg} {sig} {pk} 0x)"),
+            // maximum-length context
+            format!("({name} {msg} {sig} {pk} {})", zero_buff_literal(255)),
+            // `(buff N)` admits shorter buffers; such a call returns `false` at runtime
+            format!("({name} 0x 0x 0x 0x)"),
+            // arguments can be arbitrary buffer-typed expressions
+            format!("({name} (sha256 0x00) {sig} (unwrap-panic (some {pk})) 0x)"),
+        ];
+        for good_test in good.iter() {
+            assert_eq!(
+                "bool",
+                &format!("{}", type_check_helper(good_test).unwrap()),
+                "{}…",
+                &good_test[..good_test.len().min(60)]
+            );
+        }
+
+        let bad = [
+            // signature one byte over its fixed length
+            (
+                format!(
+                    "({name} {msg} {} {pk} 0x)",
+                    zero_buff_literal(sig_len as usize + 1)
+                ),
+                StaticCheckErrorKind::TypeError(
+                    Box::new(buff(sig_len)),
+                    Box::new(buff(sig_len + 1)),
+                ),
             ),
-            StaticCheckErrorKind::TypeError(Box::new(buff(3309)), Box::new(buff(3310))),
-        ),
-        // public key one byte over (buff 1952)
-        (
-            format!(
-                "(ml-dsa-65-verify {msg} {sig} {} 0x)",
-                zero_buff_literal(1953)
+            // public key one byte over its fixed length
+            (
+                format!(
+                    "({name} {msg} {sig} {} 0x)",
+                    zero_buff_literal(pk_len as usize + 1)
+                ),
+                StaticCheckErrorKind::TypeError(Box::new(buff(pk_len)), Box::new(buff(pk_len + 1))),
             ),
-            StaticCheckErrorKind::TypeError(Box::new(buff(1952)), Box::new(buff(1953))),
-        ),
-        // context one byte over (buff 255)
-        (
-            format!(
-                "(ml-dsa-65-verify {msg} {sig} {pk} {})",
-                zero_buff_literal(256)
+            // context one byte over (buff 255)
+            (
+                format!("({name} {msg} {sig} {pk} {})", zero_buff_literal(256)),
+                StaticCheckErrorKind::TypeError(Box::new(buff(255)), Box::new(buff(256))),
             ),
-            StaticCheckErrorKind::TypeError(Box::new(buff(255)), Box::new(buff(256))),
-        ),
-        // message must be a buffer
-        (
-            format!("(ml-dsa-65-verify u1 {sig} {pk} 0x)"),
-            StaticCheckErrorKind::TypeError(
-                Box::new(TypeSignature::BUFFER_MAX),
-                Box::new(TypeSignature::UIntType),
+            // message must be a buffer
+            (
+                format!("({name} u1 {sig} {pk} 0x)"),
+                StaticCheckErrorKind::TypeError(
+                    Box::new(TypeSignature::BUFFER_MAX),
+                    Box::new(TypeSignature::UIntType),
+                ),
             ),
-        ),
-        // the context argument is required
-        (
-            format!("(ml-dsa-65-verify {msg} {sig} {pk})"),
-            StaticCheckErrorKind::IncorrectArgumentCount(4, 3),
-        ),
-        (
-            format!("(ml-dsa-65-verify {msg} {sig} {pk} 0x 0x)"),
-            StaticCheckErrorKind::IncorrectArgumentCount(4, 5),
-        ),
-    ];
-    for (bad_test, expected) in bad.iter() {
-        assert_eq!(
-            *expected,
-            *type_check_helper(bad_test).unwrap_err().err,
-            "{}…",
-            &bad_test[..40]
-        );
+            // the context argument is required
+            (
+                format!("({name} {msg} {sig} {pk})"),
+                StaticCheckErrorKind::IncorrectArgumentCount(4, 3),
+            ),
+            (
+                format!("({name} {msg} {sig} {pk} 0x 0x)"),
+                StaticCheckErrorKind::IncorrectArgumentCount(4, 5),
+            ),
+        ];
+        for (bad_test, expected) in bad.iter() {
+            assert_eq!(
+                *expected,
+                *type_check_helper(bad_test).unwrap_err().err,
+                "{}…",
+                &bad_test[..40]
+            );
+        }
+    }
+}
+
+/// A signature or public key sized for a larger parameter set does not
+/// type-check against a smaller set's builtin. (The other direction does: a
+/// shorter buffer is admitted by `(buff N)` and the call returns `false`.)
+#[test]
+fn test_ml_dsa_verify_rejects_larger_parameter_set_sizes() {
+    let buff =
+        |len: u32| TypeSignature::SequenceType(BufferType(BufferLength::try_from(len).unwrap()));
+
+    for (ix, (name, sig_len, pk_len)) in ML_DSA_VERIFY_BUILTINS.into_iter().enumerate() {
+        for (_, larger_sig_len, larger_pk_len) in ML_DSA_VERIFY_BUILTINS.into_iter().skip(ix + 1) {
+            let call = format!(
+                "({name} 0x00 {} {} 0x)",
+                zero_buff_literal(larger_sig_len as usize),
+                zero_buff_literal(pk_len as usize)
+            );
+            assert_eq!(
+                StaticCheckErrorKind::TypeError(
+                    Box::new(buff(sig_len)),
+                    Box::new(buff(larger_sig_len))
+                ),
+                *type_check_helper(&call).unwrap_err().err,
+                "{name} with a {larger_sig_len}-byte signature"
+            );
+            let call = format!(
+                "({name} 0x00 {} {} 0x)",
+                zero_buff_literal(sig_len as usize),
+                zero_buff_literal(larger_pk_len as usize)
+            );
+            assert_eq!(
+                StaticCheckErrorKind::TypeError(
+                    Box::new(buff(pk_len)),
+                    Box::new(buff(larger_pk_len))
+                ),
+                *type_check_helper(&call).unwrap_err().err,
+                "{name} with a {larger_pk_len}-byte public key"
+            );
+        }
+        for (smaller_name, _, _) in ML_DSA_VERIFY_BUILTINS.into_iter().take(ix) {
+            let call = format!(
+                "({name} 0x00 {} {} 0x)",
+                zero_buff_literal(
+                    ML_DSA_VERIFY_BUILTINS
+                        .iter()
+                        .find(|(n, _, _)| *n == smaller_name)
+                        .unwrap()
+                        .1 as usize
+                ),
+                zero_buff_literal(pk_len as usize)
+            );
+            assert!(
+                type_check_helper(&call).is_ok(),
+                "{name} with a shorter signature"
+            );
+        }
     }
 }
 
@@ -1873,18 +1939,21 @@ fn test_ml_dsa_65_verify() {
 fn test_pq_builtins_version_boundary() {
     const FIRST_VERSION: ClarityVersion = ClarityVersion::Clarity6;
 
-    let calls = [
-        (
-            "ml-dsa-65-verify",
-            format!(
-                "(ml-dsa-65-verify 0x00 {} {} 0x)",
-                zero_buff_literal(3309),
-                zero_buff_literal(1952)
-            ),
-        ),
-        ("shake128", "(shake128 0x00 u32)".to_string()),
-        ("shake256", "(shake256 0x00 u32)".to_string()),
-    ];
+    let mut calls: Vec<(&str, String)> = ML_DSA_VERIFY_BUILTINS
+        .into_iter()
+        .map(|(name, sig_len, pk_len)| {
+            (
+                name,
+                format!(
+                    "({name} 0x00 {} {} 0x)",
+                    zero_buff_literal(sig_len as usize),
+                    zero_buff_literal(pk_len as usize)
+                ),
+            )
+        })
+        .collect();
+    calls.push(("shake128", "(shake128 0x00 u32)".to_string()));
+    calls.push(("shake256", "(shake256 0x00 u32)".to_string()));
 
     for version in ClarityVersion::ALL.iter().copied() {
         let available = version >= FIRST_VERSION;

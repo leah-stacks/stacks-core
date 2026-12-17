@@ -12,7 +12,8 @@ audit and does not replace one.
 Verifiers under test:
 
 - `stacks-common` wrapper (`stacks_common::util::mldsa`): the code the node
-  ships for `ml-dsa-65-verify`, linked from this repository by path. ML-DSA-65 only.
+  ships for `ml-dsa-44-verify`, `ml-dsa-65-verify` and `ml-dsa-87-verify`, linked
+  from this repository by path.
 - RustCrypto `ml-dsa` 0.1.2: the crate the wrapper is built on.
 - IntegrityChain `fips204` 0.5.0: independent second implementation.
 - Cryspen `libcrux-ml-dsa` 0.0.12: formal-verification lineage (partial; see caveats).
@@ -90,16 +91,16 @@ lockfiles, run the three steps above, and record the new results below.
 Only the pure/external interface is tested (no pre-hash), which is what the SIP
 targets. The context string from each vector is passed through.
 
-## Results (2026-12-16)
+## Results (2026-12-17)
 
 Vectors: ACVP-Server `c719d09b`, Wycheproof `cb2308fa`.
 
 | Check | RustCrypto `ml-dsa` | `fips204` | `libcrux-ml-dsa` | `stacks-common` (shipped) |
 | --- | --- | --- | --- | --- |
-| NIST ACVP (15 per parameter set) | 45/45 | 45/45 | 45/45 | 15/15 |
-| Wycheproof (180 + 210 + 241) | 631/631 | 631/631 | 631/631 | 210/210 |
-| Randomized, valid accepted | 36/36 | 36/36 | 36/36 | 12/12 |
-| Randomized, tampered rejected | 36/36 | 36/36 | 36/36 | 12/12 |
+| NIST ACVP (15 per parameter set) | 45/45 | 45/45 | 45/45 | 45/45 |
+| Wycheproof (180 + 210 + 241) | 631/631 | 631/631 | 631/631 | 631/631 |
+| Randomized, valid accepted | 36/36 | 36/36 | 36/36 | 36/36 |
+| Randomized, tampered rejected | 36/36 | 36/36 | 36/36 | 36/36 |
 
 - Differential: no disagreements on any vector.
 - Malformed input: 10 cases per parameter set, 0 panics, 0 false accepts.
@@ -115,9 +116,8 @@ Vectors: ACVP-Server `c719d09b`, Wycheproof `cb2308fa`.
   Wycheproof vectors per parameter set, plus 12 random triples per set. Raising
   the randomized iteration count and adding the CCTV accumulated tests would
   strengthen this.
-- The harness runs ML-DSA-44 and ML-DSA-87 through the candidate crates only.
-  The shipped wrapper implements ML-DSA-65; add each new parameter set to
-  `shipped_verify` when the node gains it.
+- The shipped wrapper is run for all three parameter sets. If the SIP drops a
+  set, remove it from `shipped_verify` with the builtin.
 - Constant-time behavior is not tested. Verification handles only public
   inputs, so that concern belongs to the wallet-side signing library.
 - libcrux's formal verification is partial (top-level verify/sign/encode are

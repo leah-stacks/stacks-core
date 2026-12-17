@@ -178,7 +178,9 @@ pub fn get_simple_test(function: &NativeFunctions) -> Option<&'static str> {
         Ed25519Verify => "(ed25519-verify 0xaf82 0x6291d657deec24024827e69c3abe01a30ce548a284743a445e3680d7db5ac3ac18ff9b538d16f290ae67f760984dc6594a7c15e9716ed28dc027beceea1ec40a 0xfc51cd8e6218a1a38da47ed00230f0580816ed13ba3303ac5deb911548908025)",
         Secp256k1Decompress => "(secp256k1-decompress? 0x03adb8de4bfb65db2cfd6120d55c6526ae9c52e675db7e47308636534ba7786110)",
         // Short signature and key: a well-typed call that returns `false`.
+        MlDsa44Verify => "(ml-dsa-44-verify 0x68656c6c6f 0x00 0x00 0x)",
         MlDsa65Verify => "(ml-dsa-65-verify 0x68656c6c6f 0x00 0x00 0x)",
+        MlDsa87Verify => "(ml-dsa-87-verify 0x68656c6c6f 0x00 0x00 0x)",
         Shake128 => "(shake128 0x68656c6c6f u32)",
         Shake256 => "(shake256 0x68656c6c6f u32)",
         // These expressions are not usable in this context, since they are
@@ -1196,7 +1198,9 @@ fn epoch_40_charges_pq_builtins() {
             let baseline = test_program_cost("1", ClarityVersion::Clarity6, &mut owned_env, 0);
 
             for (ix, f) in [
+                NativeFunctions::MlDsa44Verify,
                 NativeFunctions::MlDsa65Verify,
+                NativeFunctions::MlDsa87Verify,
                 NativeFunctions::Shake128,
                 NativeFunctions::Shake256,
             ]
