@@ -161,6 +161,11 @@ define_named_enum!(ClarityCostFunction {
     RestrictAssets("cost_restrict_assets"),
     AsContractSafe("cost_as_contract_safe"),
     Secp256r1verify("cost_secp256r1verify"),
+    MlDsa44verify("cost_mldsa44verify"),
+    MlDsa65verify("cost_mldsa65verify"),
+    MlDsa87verify("cost_mldsa87verify"),
+    Shake128("cost_shake128"),
+    Shake256("cost_shake256"),
     VerifyMerkleProof("cost_verify_merkle_proof"),
     GetBitcoinTxOutput("cost_get_bitcoin_tx_output"),
     Ed25519verify("cost_ed25519verify"),
@@ -343,6 +348,11 @@ pub trait CostValues {
     fn cost_restrict_assets(n: u64) -> Result<ExecutionCost, VmExecutionError>;
     fn cost_as_contract_safe(n: u64) -> Result<ExecutionCost, VmExecutionError>;
     fn cost_secp256r1verify(n: u64) -> Result<ExecutionCost, VmExecutionError>;
+    fn cost_mldsa44verify(n: u64) -> Result<ExecutionCost, VmExecutionError>;
+    fn cost_mldsa65verify(n: u64) -> Result<ExecutionCost, VmExecutionError>;
+    fn cost_mldsa87verify(n: u64) -> Result<ExecutionCost, VmExecutionError>;
+    fn cost_shake128(n: u64) -> Result<ExecutionCost, VmExecutionError>;
+    fn cost_shake256(n: u64) -> Result<ExecutionCost, VmExecutionError>;
     fn cost_verify_merkle_proof(n: u64) -> Result<ExecutionCost, VmExecutionError>;
     fn cost_get_bitcoin_tx_output(n: u64) -> Result<ExecutionCost, VmExecutionError>;
     fn cost_ed25519verify(n: u64) -> Result<ExecutionCost, VmExecutionError>;
@@ -504,6 +514,11 @@ impl ClarityCostFunction {
             ClarityCostFunction::RestrictAssets => C::cost_restrict_assets(n),
             ClarityCostFunction::AsContractSafe => C::cost_as_contract_safe(n),
             ClarityCostFunction::Secp256r1verify => C::cost_secp256r1verify(n),
+            ClarityCostFunction::MlDsa44verify => C::cost_mldsa44verify(n),
+            ClarityCostFunction::MlDsa65verify => C::cost_mldsa65verify(n),
+            ClarityCostFunction::MlDsa87verify => C::cost_mldsa87verify(n),
+            ClarityCostFunction::Shake128 => C::cost_shake128(n),
+            ClarityCostFunction::Shake256 => C::cost_shake256(n),
             ClarityCostFunction::VerifyMerkleProof => C::cost_verify_merkle_proof(n),
             ClarityCostFunction::GetBitcoinTxOutput => C::cost_get_bitcoin_tx_output(n),
             ClarityCostFunction::Ed25519verify => C::cost_ed25519verify(n),

@@ -23,7 +23,10 @@ members = [
     "contrib/marf-squash",
 ]
 
-exclude = ["contrib/tools/config-docs-generator"]
+exclude = [
+    "contrib/tools/config-docs-generator",
+    "contrib/tools/pq-signature-vetting",
+]
 
 [workspace.package]
 # Update this value when a new release is created. The node and signer are

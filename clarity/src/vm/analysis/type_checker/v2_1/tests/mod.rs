@@ -1709,6 +1709,265 @@ fn test_native_as_max_len() {
 }
 
 #[test]
+fn test_shake() {
+    let good = [
+        ("(shake128 0x u1)", "(buff 1)"),
+        ("(shake128 0x616263 u32)", "(buff 32)"),
+        ("(shake256 0x616263 u64)", "(buff 64)"),
+        ("(shake256 (sha256 0x00) u4096)", "(buff 4096)"),
+    ];
+    for (good_test, expected) in good.iter() {
+        assert_eq!(
+            *expected,
+            &format!("{}", type_check_helper(good_test).unwrap())
+        );
+    }
+
+    let bad = [
+        // output-length must be in 1..=4096
+        ("(shake128 0x00 u0)", StaticCheckErrorKind::ValueOutOfBounds),
+        (
+            "(shake256 0x00 u4097)",
+            StaticCheckErrorKind::ValueOutOfBounds,
+        ),
+        // output-length must be a uint literal
+        (
+            "(shake128 0x00 32)",
+            StaticCheckErrorKind::TypeError(
+                Box::new(TypeSignature::UIntType),
+                Box::new(TypeSignature::IntType),
+            ),
+        ),
+        (
+            "(shake256 0x00 (+ u1 u1))",
+            StaticCheckErrorKind::TypeError(
+                Box::new(TypeSignature::UIntType),
+                Box::new(TypeSignature::UIntType),
+            ),
+        ),
+        // data must be a buffer
+        (
+            "(shake128 u1 u32)",
+            StaticCheckErrorKind::TypeError(
+                Box::new(TypeSignature::BUFFER_MAX),
+                Box::new(TypeSignature::UIntType),
+            ),
+        ),
+        (
+            "(shake128 0x00)",
+            StaticCheckErrorKind::IncorrectArgumentCount(2, 1),
+        ),
+    ];
+    for (bad_test, expected) in bad.iter() {
+        assert_eq!(
+            *expected,
+            *type_check_helper(bad_test).unwrap_err().err,
+            "{bad_test}"
+        );
+    }
+
+    // Not available before Clarity 6.
+    for f in ["(shake128 0x00 u32)", "(shake256 0x00 u32)"] {
+        assert!(
+            type_check_helper_version(f, ClarityVersion::Clarity5, StacksEpochId::latest())
+                .is_err(),
+            "{f} should not type-check in Clarity 5"
+        );
+    }
+}
+
+/// A `0x…` buffer literal of `len` zero bytes.
+fn zero_buff_literal(len: usize) -> String {
+    format!("0x{}", "00".repeat(len))
+}
+
+/// The three ML-DSA verify builtins, with the fixed signature and public-key
+/// lengths of each parameter set: `(name, signature bytes, public-key bytes)`.
+const ML_DSA_VERIFY_BUILTINS: [(&str, u32, u32); 3] = [
+    ("ml-dsa-44-verify", 2420, 1312),
+    ("ml-dsa-65-verify", 3309, 1952),
+    ("ml-dsa-87-verify", 4627, 2592),
+];
+
+#[test]
+fn test_ml_dsa_verify() {
+    let buff =
+        |len: u32| TypeSignature::SequenceType(BufferType(BufferLength::try_from(len).unwrap()));
+
+    for (name, sig_len, pk_len) in ML_DSA_VERIFY_BUILTINS {
+        let msg = "0x616263";
+        let sig = zero_buff_literal(sig_len as usize);
+        let pk = zero_buff_literal(pk_len as usize);
+
+        let good = [
+            format!("({name} {msg} {sig} {pk} 0x)"),
+            // maximum-length context
+            format!("({name} {msg} {sig} {pk} {})", zero_buff_literal(255)),
+            // `(buff N)` admits shorter buffers; such a call returns `false` at runtime
+            format!("({name} 0x 0x 0x 0x)"),
+            // arguments can be arbitrary buffer-typed expressions
+            format!("({name} (sha256 0x00) {sig} (unwrap-panic (some {pk})) 0x)"),
+        ];
+        for good_test in good.iter() {
+            assert_eq!(
+                "bool",
+                &format!("{}", type_check_helper(good_test).unwrap()),
+                "{}…",
+                &good_test[..good_test.len().min(60)]
+            );
+        }
+
+        let bad = [
+            // signature one byte over its fixed length
+            (
+                format!(
+                    "({name} {msg} {} {pk} 0x)",
+                    zero_buff_literal(sig_len as usize + 1)
+                ),
+                StaticCheckErrorKind::TypeError(
+                    Box::new(buff(sig_len)),
+                    Box::new(buff(sig_len + 1)),
+                ),
+            ),
+            // public key one byte over its fixed length
+            (
+                format!(
+                    "({name} {msg} {sig} {} 0x)",
+                    zero_buff_literal(pk_len as usize + 1)
+                ),
+                StaticCheckErrorKind::TypeError(Box::new(buff(pk_len)), Box::new(buff(pk_len + 1))),
+            ),
+            // context one byte over (buff 255)
+            (
+                format!("({name} {msg} {sig} {pk} {})", zero_buff_literal(256)),
+                StaticCheckErrorKind::TypeError(Box::new(buff(255)), Box::new(buff(256))),
+            ),
+            // message must be a buffer
+            (
+                format!("({name} u1 {sig} {pk} 0x)"),
+                StaticCheckErrorKind::TypeError(
+                    Box::new(TypeSignature::BUFFER_MAX),
+                    Box::new(TypeSignature::UIntType),
+                ),
+            ),
+            // the context argument is required
+            (
+                format!("({name} {msg} {sig} {pk})"),
+                StaticCheckErrorKind::IncorrectArgumentCount(4, 3),
+            ),
+            (
+                format!("({name} {msg} {sig} {pk} 0x 0x)"),
+                StaticCheckErrorKind::IncorrectArgumentCount(4, 5),
+            ),
+        ];
+        for (bad_test, expected) in bad.iter() {
+            assert_eq!(
+                *expected,
+                *type_check_helper(bad_test).unwrap_err().err,
+                "{}…",
+                &bad_test[..40]
+            );
+        }
+    }
+}
+
+/// A signature or public key sized for a larger parameter set does not
+/// type-check against a smaller set's builtin. (The other direction does: a
+/// shorter buffer is admitted by `(buff N)` and the call returns `false`.)
+#[test]
+fn test_ml_dsa_verify_rejects_larger_parameter_set_sizes() {
+    let buff =
+        |len: u32| TypeSignature::SequenceType(BufferType(BufferLength::try_from(len).unwrap()));
+
+    for (ix, (name, sig_len, pk_len)) in ML_DSA_VERIFY_BUILTINS.into_iter().enumerate() {
+        for (_, larger_sig_len, larger_pk_len) in ML_DSA_VERIFY_BUILTINS.into_iter().skip(ix + 1) {
+            let call = format!(
+                "({name} 0x00 {} {} 0x)",
+                zero_buff_literal(larger_sig_len as usize),
+                zero_buff_literal(pk_len as usize)
+            );
+            assert_eq!(
+                StaticCheckErrorKind::TypeError(
+                    Box::new(buff(sig_len)),
+                    Box::new(buff(larger_sig_len))
+                ),
+                *type_check_helper(&call).unwrap_err().err,
+                "{name} with a {larger_sig_len}-byte signature"
+            );
+            let call = format!(
+                "({name} 0x00 {} {} 0x)",
+                zero_buff_literal(sig_len as usize),
+                zero_buff_literal(larger_pk_len as usize)
+            );
+            assert_eq!(
+                StaticCheckErrorKind::TypeError(
+                    Box::new(buff(pk_len)),
+                    Box::new(buff(larger_pk_len))
+                ),
+                *type_check_helper(&call).unwrap_err().err,
+                "{name} with a {larger_pk_len}-byte public key"
+            );
+        }
+        for (smaller_name, _, _) in ML_DSA_VERIFY_BUILTINS.into_iter().take(ix) {
+            let call = format!(
+                "({name} 0x00 {} {} 0x)",
+                zero_buff_literal(
+                    ML_DSA_VERIFY_BUILTINS
+                        .iter()
+                        .find(|(n, _, _)| *n == smaller_name)
+                        .unwrap()
+                        .1 as usize
+                ),
+                zero_buff_literal(pk_len as usize)
+            );
+            assert!(
+                type_check_helper(&call).is_ok(),
+                "{name} with a shorter signature"
+            );
+        }
+    }
+}
+
+/// The post-quantum builtins type-check from one Clarity version and not before.
+///
+/// `FIRST_VERSION` is provisional (see the `DO NOT RELEASE` note on these
+/// entries in `NativeFunctions`). When the SIP assigns the real version, this
+/// constant moves with it. The matching runtime check, including the point at
+/// which the names become reserved, is
+/// `vm::tests::crypto::test_pq_builtins_version_boundary`.
+#[test]
+fn test_pq_builtins_version_boundary() {
+    const FIRST_VERSION: ClarityVersion = ClarityVersion::Clarity6;
+
+    let mut calls: Vec<(&str, String)> = ML_DSA_VERIFY_BUILTINS
+        .into_iter()
+        .map(|(name, sig_len, pk_len)| {
+            (
+                name,
+                format!(
+                    "({name} 0x00 {} {} 0x)",
+                    zero_buff_literal(sig_len as usize),
+                    zero_buff_literal(pk_len as usize)
+                ),
+            )
+        })
+        .collect();
+    calls.push(("shake128", "(shake128 0x00 u32)".to_string()));
+    calls.push(("shake256", "(shake256 0x00 u32)".to_string()));
+
+    for version in ClarityVersion::ALL.iter().copied() {
+        let available = version >= FIRST_VERSION;
+        for (name, call) in calls.iter() {
+            assert_eq!(
+                available,
+                type_check_helper_version(call, version, StacksEpochId::latest()).is_ok(),
+                "{name} call at {version}"
+            );
+        }
+    }
+}
+
+#[test]
 fn test_buff_as_max_len() {
     let tests = [
         "(as-max-len? \"12345\" u5)",

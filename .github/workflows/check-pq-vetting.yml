@@ -1,0 +1,101 @@
+# Vets the ML-DSA verifier behind the Clarity `ml-dsa-*-verify` builtins: the
+# shipped stacks-common wrapper and the Rust crates it is compared against.
+# Runs them against the NIST ACVP known-answer vectors and the Wycheproof
+# vectors (conformance), against each other (differential), against randomly
+# generated signatures, and against malformed input. The harness exits non-zero
+# on any failure, so this job gates merges.
+#
+# This is testing over a finite set of inputs. It is useful evidence and it is
+# not a substitute for an independent audit of the pinned `ml-dsa` release.
+#
+# See contrib/tools/pq-signature-vetting/README.md.
+#
+# NOTE for reviewers: this is a standalone workflow that uses upstream actions
+# directly. Adapt it to the repo's CI wrappers (`./.github/wrappers/checkout`,
+# cache actions) and fan-out conventions as needed.
+name: "Checks: PQ Signature Vetting"
+run-name: "Checks: PQ Signature Vetting [${{ github.ref_name }}]"
+
+on:
+  workflow_dispatch:
+  merge_group:
+    types:
+      - checks_requested
+  pull_request:
+    types:
+      - opened
+      - reopened
+      - synchronize
+    paths:
+      # The shipped verifier and the builtin that calls it
+      - "stacks-common/src/util/mldsa.rs"
+      - "clarity/src/vm/functions/crypto.rs"
+      # What the shipped verifier is built from: a dependency-only change
+      # (manifest or lockfile) must re-run the vetting too
+      - "stacks-common/Cargo.toml"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      # The harness itself
+      - "contrib/tools/pq-signature-vetting/**"
+      - ".github/workflows/check-pq-vetting.yml"
+
+# Set default permissions
+permissions:
+  contents: read
+
+# Configure concurrency
+concurrency:
+  group: pq-vetting-${{ github.head_ref || github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # Check if CI is enabled
+  check-ci:
+    name: "Check: CI Enabled"
+    uses: ./.github/workflows/__check-ci.yml
+
+  pq-vetting:
+    name: "Check: PQ Signature Vetting"
+    needs:
+      - check-ci
+    if: needs.check-ci.outputs.enabled == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      # The harness is a standalone tool (excluded from the workspace); build it
+      # with stable rather than the workspace's pinned toolchain.
+      RUSTUP_TOOLCHAIN: stable
+      TOOL_DIR: contrib/tools/pq-signature-vetting
+    steps:
+      - name: Checkout the latest code
+        uses: actions/checkout@v4
+
+      - name: Install the stable Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Check the harness resolves the shipped ml-dsa dependency closure
+        run: contrib/tools/pq-signature-vetting/check-shipped-closure.sh
+
+      # The corpora are fetched at pinned upstream commits and checked against
+      # recorded SHA-256 digests, so a run is reproducible and an upstream edit
+      # cannot change the result silently. To move a pin, update the commit and
+      # the digest together and note the new counts in the harness README.
+      - name: Fetch the pinned NIST ACVP and Wycheproof vectors
+        env:
+          ACVP_COMMIT: c719d09ba78c58c8a2083f0967c23fafb2e088bc
+          WYCHEPROOF_COMMIT: cb2308fa39a7451e03405ef4796d62dc9924d82d
+        run: |
+          mkdir -p "$TOOL_DIR/vectors"
+          cd "$TOOL_DIR/vectors"
+          curl -sSL --fail -o ml-dsa-sigver.json \
+            "https://raw.githubusercontent.com/usnistgov/ACVP-Server/${ACVP_COMMIT}/gen-val/json-files/ML-DSA-sigVer-FIPS204/internalProjection.json"
+          for set in 44 65 87; do
+            curl -sSL --fail -o "wycheproof-mldsa-${set}-verify.json" \
+              "https://raw.githubusercontent.com/C2SP/wycheproof/${WYCHEPROOF_COMMIT}/testvectors_v1/mldsa_${set}_verify_test.json"
+          done
+          sha256sum --check --strict ../vectors.sha256
+
+      - name: Run the vetting harness
+        working-directory: ${{ env.TOOL_DIR }}
+        run: cargo run --release --locked

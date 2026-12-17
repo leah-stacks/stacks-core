@@ -580,6 +580,57 @@ impl CostValues for Costs5 {
     fn cost_secp256r1verify(_n: u64) -> Result<ExecutionCost, VmExecutionError> {
         Ok(ExecutionCost::runtime(38))
     }
+
+    // Bench: ml-dsa-44-verify, ml-dsa-65-verify and ml-dsa-87-verify in one run, real signatures,
+    // message_bytes=[1..1048576] (the full accepted range), with an empty context and with the
+    // longest one (255 bytes). Instructions:
+    //                      1-byte message           1 MiB message             filler bytes
+    //                     empty ctx  255-B ctx    empty ctx    255-B ctx      1 byte
+    //   ml-dsa-44-verify  5,200,365  5,253,072   216,006,147  216,094,973  4,452,651
+    //   ml-dsa-65-verify  6,367,561  6,426,299   217,178,413  217,268,132  5,334,463
+    //   ml-dsa-87-verify  8,367,083  8,414,622   219,170,222  219,258,592  6,799,598
+    // Real signatures, so each count is a full verification and not the early reject that filler
+    // bytes take (last column). The per-byte slope is the same for all three sets (≈201
+    // instrs/byte: hashing the message); only the fixed part differs.
+    // Calibration: that run's `+` baseline was 2,916,518 instrs against 3,012,293 for the run this
+    // table was calibrated on, so 95,775 is added to each count before converting to units.
+    // Rule: the estimate is at least one unit (80,000 instrs) above the adjusted 255-byte-context
+    // count at every measured size. `cost_mldsa_verify_covers_measured_instructions` checks exactly
+    // that. The unit of headroom is there because the count depends on how the build is compiled:
+    // making the verifier wrapper generic over the parameter set, with no change in behaviour,
+    // moved the ml-dsa-65-verify count by about 49,000 instrs (0.6 units).
+    // Dispatch: NativeFunction205 with cost_input_mldsa_verify → n = message bytes. The
+    // signature and public key have fixed sizes, and the worst-case context is in the base.
+    // Slope: >> 8 (÷256) satisfies the rule and overcharges the per-byte slope by about half at
+    // 1 MiB. >> 9 (÷512), used for the hashes above, falls below the measurement from about
+    // 4 KiB (22% low at 1 MiB).
+    // Base = adjusted 1-byte count, rounded up to a unit, plus the unit of headroom:
+    //   ml-dsa-44-verify: 5,253,072 + 95,775 = 5,348,847 instrs →  66.9 →  67 + 1 =  68
+    //   ml-dsa-65-verify: 6,426,299 + 95,775 = 6,522,074 instrs →  81.5 →  82 + 1 =  83
+    //   ml-dsa-87-verify: 8,414,622 + 95,775 = 8,510,397 instrs → 106.4 → 107 + 1 = 108
+    fn cost_mldsa44verify(n: u64) -> Result<ExecutionCost, VmExecutionError> {
+        Ok(ExecutionCost::runtime(linear(n >> 8, 1, 68)))
+    }
+    fn cost_mldsa65verify(n: u64) -> Result<ExecutionCost, VmExecutionError> {
+        Ok(ExecutionCost::runtime(linear(n >> 8, 1, 83)))
+    }
+    fn cost_mldsa87verify(n: u64) -> Result<ExecutionCost, VmExecutionError> {
+        Ok(ExecutionCost::runtime(linear(n >> 8, 1, 108)))
+    }
+    // Bench: shake128/input-bytes buffer_bytes=[1..65536]; 198 instrs/byte + 2,936,485 base.
+    //        shake128/output-bytes output_bytes=[1..4096]; 38 instrs/byte.
+    // Dispatch: SpecialFunction → n = input bytes + output bytes. Within 1% of sha256 on input
+    // (206 instrs/byte in the same run) and cheaper per output byte, so it is priced exactly like
+    // sha256, including that formula's slight undercharge of the per-byte slope (see the >> 9
+    // note on cost_hash160). Base with the 96,442 offset: 3,032,927 instrs → 38 units.
+    fn cost_shake128(n: u64) -> Result<ExecutionCost, VmExecutionError> {
+        Ok(ExecutionCost::runtime(linear(n >> 9, 1, 38)))
+    }
+    // Bench: shake256/input-bytes buffer_bytes=[1..65536]; 207 instrs/byte + 2,936,517 base.
+    //        shake256/output-bytes output_bytes=[1..4096]; 47 instrs/byte. Same formula.
+    fn cost_shake256(n: u64) -> Result<ExecutionCost, VmExecutionError> {
+        Ok(ExecutionCost::runtime(linear(n >> 9, 1, 38)))
+    }
     // Bench: verify-merkle-proof/siblings sibling_count=[1..24]; 14,885 instrs/sibling + 3,057,211 base.
     // n = sibling_count. 14885/80000 ≈ 0.186 units/sibling; linear(n >> 2, 1, 38): 1 unit per 4 siblings + 38.
     fn cost_verify_merkle_proof(n: u64) -> Result<ExecutionCost, VmExecutionError> {
@@ -602,5 +653,154 @@ impl CostValues for Costs5 {
     // Uses pure-Rust libsecp256k1; n=1 always (NativeFunction with one argument).
     fn cost_secp256k1decompress(_n: u64) -> Result<ExecutionCost, VmExecutionError> {
         Ok(ExecutionCost::runtime(39))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn runtime(cost: Result<ExecutionCost, VmExecutionError>) -> u64 {
+        let cost = cost.expect("cost function should be implemented");
+        assert_eq!(
+            ExecutionCost::runtime(cost.runtime),
+            cost,
+            "only the runtime dimension should be charged"
+        );
+        cost.runtime
+    }
+
+    type MlDsaCostFn = fn(u64) -> Result<ExecutionCost, VmExecutionError>;
+
+    /// The `ml-dsa-NN-verify` cost functions: `(name, function, base units)`.
+    const MLDSA_VERIFY_COSTS: [(&str, MlDsaCostFn, u64); 3] = [
+        ("ml-dsa-44-verify", Costs5::cost_mldsa44verify, 68),
+        ("ml-dsa-65-verify", Costs5::cost_mldsa65verify, 83),
+        ("ml-dsa-87-verify", Costs5::cost_mldsa87verify, 108),
+    ];
+
+    /// Each `ml-dsa-NN-verify` costs its base plus one unit per 256 message bytes.
+    #[test]
+    fn cost_mldsa_verify_formula() {
+        for (name, cost, base) in MLDSA_VERIFY_COSTS {
+            for (message_bytes, per_byte_units) in [
+                (0, 0),
+                (1, 0),
+                (255, 0),
+                (256, 1),
+                (4096, 16),
+                (65536, 256),
+                (1_048_576, 4096),
+            ] {
+                assert_eq!(
+                    base + per_byte_units,
+                    runtime(cost(message_bytes)),
+                    "{name}, message of {message_bytes} bytes"
+                );
+            }
+        }
+        assert_eq!(4179, runtime(Costs5::cost_mldsa65verify(1_048_576)));
+    }
+
+    /// A larger parameter set never costs less than a smaller one.
+    #[test]
+    fn cost_mldsa_verify_increases_with_parameter_set() {
+        for n in [0, 1, 256, 65536, 1_048_576] {
+            let c44 = runtime(Costs5::cost_mldsa44verify(n));
+            let c65 = runtime(Costs5::cost_mldsa65verify(n));
+            let c87 = runtime(Costs5::cost_mldsa87verify(n));
+            assert!(c44 < c65 && c65 < c87, "n = {n}: {c44}, {c65}, {c87}");
+        }
+    }
+
+    /// The estimate is at least one unit above the worst case measured with
+    /// `clarity-cost-bench` at every size, up to the 1 MiB message limit.
+    ///
+    /// The counts are for a valid signature under the longest context (255 bytes),
+    /// which is the most expensive case measured. They are raw counts from the
+    /// benchmark run; `BASELINE_OFFSET` moves them onto the baseline this table was
+    /// calibrated on (see the comment on `cost_mldsa44verify`).
+    #[test]
+    fn cost_mldsa_verify_covers_measured_instructions() {
+        const INSTRUCTIONS_PER_UNIT: u64 = 80_000;
+        const BASELINE_OFFSET: u64 = 3_012_293 - 2_916_518;
+        /// `(message bytes, instructions)` at each measured size.
+        type Counts = [(u64, u64); 9];
+        let measured: [(MlDsaCostFn, &str, Counts); 3] = [
+            (
+                Costs5::cost_mldsa44verify,
+                "ml-dsa-44-verify",
+                [
+                    (1, 5_253_072),
+                    (64, 5_256_662),
+                    (256, 5_306_376),
+                    (1024, 5_463_880),
+                    (4096, 6_105_888),
+                    (16384, 8_675_616),
+                    (65536, 18_831_190),
+                    (262_144, 60_070_467),
+                    (1_048_576, 216_094_973),
+                ],
+            ),
+            (
+                Costs5::cost_mldsa65verify,
+                "ml-dsa-65-verify",
+                [
+                    (1, 6_426_299),
+                    (64, 6_428_993),
+                    (256, 6_479_212),
+                    (1024, 6_636_061),
+                    (4096, 7_277_958),
+                    (16384, 9_848_527),
+                    (65536, 20_004_665),
+                    (262_144, 61_243_792),
+                    (1_048_576, 217_268_132),
+                ],
+            ),
+            (
+                Costs5::cost_mldsa87verify,
+                "ml-dsa-87-verify",
+                [
+                    (1, 8_414_622),
+                    (64, 8_418_269),
+                    (256, 8_468_294),
+                    (1024, 8_627_484),
+                    (4096, 9_267_003),
+                    (16384, 11_838_756),
+                    (65536, 21_995_321),
+                    (262_144, 63_234_459),
+                    (1_048_576, 219_258_592),
+                ],
+            ),
+        ];
+        for (cost, name, counts) in measured {
+            for (message_bytes, measured_instructions) in counts {
+                let adjusted = measured_instructions + BASELINE_OFFSET;
+                let charged = runtime(cost(message_bytes)) * INSTRUCTIONS_PER_UNIT;
+                assert!(
+                    charged >= adjusted + INSTRUCTIONS_PER_UNIT,
+                    "{name}, {message_bytes}-byte message: charged {charged} is not a unit above measured {adjusted}"
+                );
+            }
+        }
+    }
+
+    /// `shake128` and `shake256` are priced like `sha256`, on input plus output bytes.
+    #[test]
+    fn cost_shake_matches_sha256() {
+        for n in [0, 1, 511, 512, 4096, 65536, 1_048_576 + 4096] {
+            let sha256 = runtime(Costs5::cost_sha256(n));
+            assert_eq!(
+                sha256,
+                runtime(Costs5::cost_shake128(n)),
+                "shake128, n = {n}"
+            );
+            assert_eq!(
+                sha256,
+                runtime(Costs5::cost_shake256(n)),
+                "shake256, n = {n}"
+            );
+        }
+        assert_eq!(38, runtime(Costs5::cost_shake256(33)));
     }
 }
